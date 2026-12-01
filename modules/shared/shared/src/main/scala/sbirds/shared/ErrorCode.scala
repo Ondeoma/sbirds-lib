@@ -29,6 +29,8 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case TooLarge extends LibErrorCode("SBL-1005", 413, "送られたデータが大きすぎます")
   case TooManyRequests extends LibErrorCode("SBL-1004", 429, "しばらく待ってから、もう一度お試しください")
   case Unexpected extends LibErrorCode("SBL-9001", 500, "サーバーでエラーが起きました")
+  case BusHandlerFailed extends LibErrorCode("SBL-9101", 500, "ノード間の通知の処理に失敗しました")
+  case BusListenerDisconnected extends LibErrorCode("SBL-9102", 503, "ノード間の通知の接続が切れました（つなぎ直します）")
 }
 
 /**

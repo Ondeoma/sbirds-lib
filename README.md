@@ -23,7 +23,7 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 | `sharedJVM` / `sharedJS` | `sbirds.shared` | 日時（Timestamp）、エラーの応答（ErrorDto）、エラーコード（ErrorCode・AppError・LibErrorCode）、戻り先のパスの確認（SafePath）、WebRTC の ICE サーバー（`IceServer`） |
 | `observe` | `sbirds.observe` | OpenTelemetry（ログ・メトリクス・トレース）、コード付きのログ（`Log.report`） |
 | `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`） |
-| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`） |
+| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY） |
 | `net` | `sbirds.net` | SSRF 対策: アドレスの判定表（`NetAddress`）、宛先の確認と、確かめた IP にそのままつなぐクライアント・ソケット（`NetGuard`） |
 | `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`） |
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
@@ -59,6 +59,10 @@ Database.transactor(cfg.db, telemetry = false)            // skorimako（自分�
 Database.transactor(cfg.db, startWithoutDb = true)        // skereru（DB が無くても起動を続ける）
 Periodic.run(2.minutes, 1.hour, ErrorCode.PurgeFailed)(lock.exclusive("purge", 50.minutes)(purge))
 final class TaskStore(xa: Transactor[IO]) extends TxStore(xa) { … tx(…) … Sql.whereAnd(conds) … Sql.like(q) … }
+// ノード間の通知（LISTEN/NOTIFY. skiwi・stiti）. 切れている間の通知は失われるので、onConnect で状態を取り直す
+val bus = new PgBus(cfg.db, xa)                           // ログのコードを替えるときは PgBus(cfg.db, xa, 自分のコード, 自分のコード)
+bus.publish("channel", "payload")                          // 8000 バイト未満
+bus.subscribe(List("channel"), onConnect = resync)((ch, payload) => handle(payload))   // IO[Nothing]
 ```
 
 ### プッシュ通知の購読の API（`sbirds.push.PushRoutes`）
