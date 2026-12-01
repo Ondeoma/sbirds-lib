@@ -31,6 +31,9 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case Unexpected extends LibErrorCode("SBL-9001", 500, "サーバーでエラーが起きました")
   case BusHandlerFailed extends LibErrorCode("SBL-9101", 500, "ノード間の通知の処理に失敗しました")
   case BusListenerDisconnected extends LibErrorCode("SBL-9102", 503, "ノード間の通知の接続が切れました（つなぎ直します）")
+  case ClusterHeartbeatFailed extends LibErrorCode("SBL-9103", 500, "ノードのハートビートに失敗しました")
+  case ClusterLeaveFailed extends LibErrorCode("SBL-9104", 500, "ノードの登録を消せませんでした")
+  case ClusterRefreshFailed extends LibErrorCode("SBL-9105", 500, "生きているノードの一覧を読めませんでした")
 }
 
 /**

@@ -85,7 +85,8 @@ lazy val http = (project in file("modules/http"))
       "org.http4s" %% "http4s-dsl" % http4sV,
       "org.http4s" %% "http4s-circe" % http4sV,
       "org.http4s" %% "http4s-server" % http4sV,
-      "org.typelevel" %% "log4cats-noop" % "2.8.0" % Test
+      "org.typelevel" %% "log4cats-noop" % "2.8.0" % Test,
+      "org.http4s" %% "http4s-ember-server" % http4sV % Test
     )
   )
 
