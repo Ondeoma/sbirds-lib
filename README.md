@@ -103,10 +103,14 @@ Spa.routes(dir, Spa.firstSegment("api", "auth", "mcp", "healthz"),
   notFound = Errors.respond(ErrorCode.PageNotFound),
   finish = (req, r) => r.putHeaders("Content-Security-Policy" -> csp))      // 画面の CSP を付けるサービス
 Spa.indexHtml(dir).map(Spa.inlineScriptHashes)                               // CSP に載せる 'sha256-…'
+Spa.routes(dir, Spa.startsWith("api"), appNames = sessions.appNames)         // PWA の manifest の名前を sruru の表示名にする
+Spa.manifest(dir, sessions.appNames)                                         // Spa.routes を使わないサービスは、これを前に足す
 
 Health.routes(Database.isPrimary(xa), s"ok ${cfg.nodeId}", e => Log.report(ErrorCode.HealthCheckFailed, "", e))
 Health.routes(Database.ping(xa))                                             // プライマリかは見ないサービス
 ```
+
+`appNames` を渡すと、`/manifest.webmanifest` の `name`・`short_name` を、ログイン中の人に見せる表示名（sruru に登録したアプリの名前。グループごとの上書きを反映済み）にして返します。ログインしていないときは、ファイルのままです。ブラウザが Cookie を付けて manifest を取りに来るよう、`index.html` の `<link rel="manifest">` に `crossorigin="use-credentials"` を付けます。`sw.js` は manifest を覚えません。
 
 ### セキュリティのヘッダーと本文の上限（`SecurityHeaders`・`BodyLimit`）
 
