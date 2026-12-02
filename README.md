@@ -287,6 +287,7 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 |---|---|
 | `parts.Modal` | モーダルの枠（`Props(onClose, wide, xwide, slot)`。背景のクリックか Esc で閉じる。クラスは `modal-bg`・`modal`・`modal wide`・`modal xwide`） |
 | `parts.PushToggle` | プッシュ通知のオン・オフ（`Pwa` を使う。クラスは `push-toggle`・`muted small`・`error small`） |
+| `parts.NotifyPrompt` | 通知を許可してもらう案内（`Props(prefs, text)`。押すと通知の許可とプッシュ通知の購読をまとめて行う（`Pwa.allowNotifications`）。まだ許可を聞いていないときと、プッシュ通知を受け取っていないときに出す。「今はしない」でこの端末では出さない。クラスは `notify-prompt`・`notify-prompt-text`・`primary small`・`ghost small`・`error small`） |
 | `LocalPrefs(service)` | この端末だけの設定（localStorage。`get(key, default)`・`set(key, value)`） |
 | `ThemeSwitch(prefs, options)` | 画面の色（`current`・`apply()`・`set(v)`・`options`。html の `data-theme` を付け外しする） |
 | `Dates` | `dateTime(t)`（2026/11/15 09:30）・`ago(t)`（「3分前」。7 日を超えたら日付） |

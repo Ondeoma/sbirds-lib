@@ -101,6 +101,21 @@ object Pwa {
       } yield out
     }
 
+  /** ブラウザの通知の許可: default（まだ聞いていない）・granted・denied・unsupported（通知が無いブラウザ）. */
+  def notificationPermission: String =
+    if (js.isUndefined(win.Notification)) "unsupported" else win.Notification.permission.toString
+
+  /**
+   * 通知を許可してもらい、プッシュ通知も受け取るようにする（案内の部品 NotifyPrompt から使う）.
+   * プッシュ通知が使えないブラウザでは、通知の許可だけを求める. 結果は state() と同じ値（プッシュ通知が無ければ許可の結果）.
+   * ブラウザによっては、ボタンを押したときなどにしか許可を求められないので、利用者の操作から呼ぶ.
+   */
+  def allowNotifications(): Future[String] =
+    if (supportsPush) enable()
+    else if (notificationPermission == "default")
+      win.Notification.requestPermission().asInstanceOf[js.Promise[String]].toFuture
+    else Future.successful(notificationPermission)
+
   def disable(): Future[String] = subscription.flatMap {
     case None => Future.successful("off")
     case Some(sub) =>
