@@ -53,6 +53,14 @@ object SecurityHeaders {
   def appWith(policy: Request[IO] => Policy)(app: HttpApp[IO]): HttpApp[IO] =
     HttpApp[IO](req => app.run(req).map(add(_, policy(req))))
 
+  /**
+   * IdP（OIDC_ISSUER. sruru）のオリジン. 画面が sruru に、このブラウザのアカウントを問い合わせる（sbirds.web.Sso）ので、
+   * 画面の CSP の connect-src に足す.
+   */
+  lazy val ssoOrigin: Option[String] =
+    sys.env.get("OIDC_ISSUER").flatMap(u => scala.util.Try(java.net.URI.create(u)).toOption)
+      .filter(u => u.getScheme != null && u.getAuthority != null).map(u => s"${u.getScheme}://${u.getAuthority}")
+
   /** 1つの応答に付ける. */
   def add(r: Response[IO], p: Policy): Response[IO] = {
     val html = r.contentType.exists(_.mediaType == MediaType.text.html)

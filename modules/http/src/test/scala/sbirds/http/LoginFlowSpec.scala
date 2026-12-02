@@ -138,6 +138,8 @@ class LoginFlowSpec extends CatsEffectSuite {
       val idp = Option.when(configured)(new OidcLoginFlow.Idp[String] {
         def authorizationUri(state: String, verifier: String, nonce: String) =
           IO.pure(uri"https://idp.example/authorize".withQueryParam("state", state))
+        override def authorizationUri(state: String, verifier: String, nonce: String, extra: List[(String, String)]) =
+          authorizationUri(state, verifier, nonce).map(_.withQueryParams(extra.toMap))
         def authenticate(code: String, verifier: String, nonce: String, now: Instant) = auth
       })
       val cookie = Fixture.this.cookie
@@ -188,6 +190,19 @@ class LoginFlowSpec extends CatsEffectSuite {
       // state は 1 回だけ
       assertEquals(again.status, Status.BadRequest)
       assertEquals(fl, Some(Failure.Expired))
+    }
+  }
+
+  test("login: login_hint と prompt（select_account・login だけ）を IdP に渡す") {
+    val f = new Fixture
+    for {
+      a <- f.login(uri"/auth/login?returnTo=/x&login_hint=u-2&prompt=select_account")
+      b <- f.login(uri"/auth/login?prompt=none&login_hint=")
+    } yield {
+      val pa = Uri.unsafeFromString(location(a)).query.params
+      assertEquals((pa.get("login_hint"), pa.get("prompt")), (Some("u-2"), Some("select_account")))
+      val pb = Uri.unsafeFromString(location(b)).query.params
+      assertEquals((pb.get("login_hint"), pb.get("prompt")), (None, None))
     }
   }
 

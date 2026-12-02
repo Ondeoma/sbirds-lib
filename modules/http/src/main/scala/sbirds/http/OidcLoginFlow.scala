@@ -58,6 +58,10 @@ object OidcLoginFlow {
   /** IdP（R は確かめた結果. sbirds.auth.OidcClient なら LoginResult）. */
   trait Idp[R] {
     def authorizationUri(state: String, verifier: String, nonce: String): IO[Uri]
+
+    /** extra（login_hint・prompt）を付けた認可の URL. 対応しない IdP は extra を無視する. */
+    def authorizationUri(state: String, verifier: String, nonce: String, extra: List[(String, String)]): IO[Uri] =
+      authorizationUri(state, verifier, nonce)
     def authenticate(code: String, verifier: String, nonce: String, now: Instant): IO[R]
   }
 
@@ -65,6 +69,11 @@ object OidcLoginFlow {
     def apply(o: OidcClient): Idp[LoginResult] = new Idp[LoginResult] {
       def authorizationUri(state: String, verifier: String, nonce: String): IO[Uri] =
         o.authorizationUri(state, verifier, nonce)
+      override def authorizationUri(state: String,
+                                    verifier: String,
+                                    nonce: String,
+                                    extra: List[(String, String)]): IO[Uri] =
+        o.authorizationUri(state, verifier, nonce, extra)
       def authenticate(code: String, verifier: String, nonce: String, now: Instant): IO[LoginResult] =
         o.authenticate(code, verifier, nonce, now)
     }
@@ -133,6 +142,15 @@ object OidcLoginFlow {
     def loggedIn(req: Request[IO], result: R, returnTo: String): IO[Response[IO]]
   }
 
+  /**
+   * IdP に渡すパラメータ（画面のアカウントの切り替え・追加）.
+   *  - login_hint: 使うアカウントの sub（sruru は、このブラウザでログインしているアカウントなら、それを使用中にする）
+   *  - prompt: select_account（アカウントを選ぶ・追加する）・login（ログインし直す）だけ
+   */
+  def passThrough(req: Request[IO]): List[(String, String)] =
+    HttpParts.param(req, "login_hint").filter(h => h.nonEmpty && h.length <= 256).map("login_hint" -> _).toList ++
+      HttpParts.param(req, "prompt").filter(Set("select_account", "login")).map("prompt" -> _).toList
+
   /** `GET /auth/login` */
   def login[R](h: Host[R])(req: Request[IO]): IO[Response[IO]] = {
     val back = h.returnTo(req)
@@ -140,9 +158,10 @@ object OidcLoginFlow {
       case Some(idp) =>
         val state = Crypto.randomToken(); val verifier = Crypto.randomToken(48); val nonce = Crypto.randomToken()
         // state をこのブラウザの Cookie にも入れ、戻ってきたときに照合する
-        h.saveState(state, verifier, nonce, back) *> idp.authorizationUri(state, verifier, nonce).flatMap(u =>
-          h.redirect(u.renderString).map(_.addCookie(h.cookie.set(state)))
-        )
+        h.saveState(state, verifier, nonce, back) *>
+          idp.authorizationUri(state, verifier, nonce, passThrough(req)).flatMap(u =>
+            h.redirect(u.renderString).map(_.addCookie(h.cookie.set(state)))
+          )
       case None => h.withoutIdp(req, back)
     }
   }

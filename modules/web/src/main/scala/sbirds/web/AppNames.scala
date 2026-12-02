@@ -23,6 +23,7 @@ object AppNames {
   /** /api/me の appNames を入れる. タブの題名も自身の表示名にする. */
   def set(m: Map[String, String]): Unit = {
     names := m
+    Sso.set(m)
     val s = selfOf(m)
     ScalactiveConfig.titleTemplate = "%s | " + s
     ScalactiveConfig.defaultTitle = Some(s)

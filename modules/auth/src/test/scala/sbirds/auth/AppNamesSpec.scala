@@ -24,6 +24,20 @@ class AppNamesSpec extends munit.FunSuite {
     )
   }
 
+  test("iss・aud・sub がそろっていれば、アカウントの確認に使うキーも入れる（aud は配列でもよい）") {
+    val one = Json.obj("iss" -> "https://idp".asJson, "aud" -> "skea".asJson, "sub" -> "u1".asJson)
+    assertEquals(
+      AppNames.fromClaims(one),
+      Map("_sso:iss" -> "https://idp", "_sso:aud" -> "skea", "_sso:sub" -> "u1")
+    )
+    assertEquals(
+      AppNames.fromClaims(one.deepMerge(Json.obj("aud" -> List("stui", "x").asJson))).get("_sso:aud"),
+      Some("stui")
+    )
+    // どれかが無ければ入れない
+    assertEquals(AppNames.fromClaims(Json.obj("iss" -> "https://idp".asJson, "sub" -> "u1".asJson)), Map.empty)
+  }
+
   test("クレームがなければ空") {
     assertEquals(AppNames.fromClaims(Json.obj("sub" -> "x".asJson)), Map.empty[String, String])
     assertEquals(AppNames.fromIdToken("壊れた値"), Map.empty[String, String])
