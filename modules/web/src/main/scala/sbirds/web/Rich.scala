@@ -10,7 +10,8 @@ import scala.scalajs.js
 import scala.scalajs.js.timers.{SetTimeoutHandle, setTimeout}
 
 /**
- * v-html で描いた HTML（.rich）の後処理: コードブロックの色付け（[[Highlight]]）と、連携したサービスのリンクの名前（[[LinkTitles]]）.
+ * v-html で描いた HTML（.rich）の後処理: コードブロックの色付け（[[Highlight]]）、連携したサービスのリンクの名前（[[LinkTitles]]）、
+ * 画像のクリックでの拡大表示（[[ImageZoom]]）.
  * 各サービスで `val rich: Directive[Any] = Rich.directive("stuiLowlight", Languages.labels)` のように作り、
  * `<div class="rich" v-html="html" v-rich="html"></div>` のように付けると、描いたとき・中身が変わったときに、その要素の中だけを処理する.
  * 値は描き直しのきっかけ（v-html と同じ値を渡す）.
@@ -24,6 +25,7 @@ object Rich {
   def directive(lowlight: String, languages: => Map[String, String]): Directive[Any] = Directive((el, _) => {
     Highlight.highlightIn(el, lowlight, languages)
     LinkTitles.scan(el)
+    ImageZoom.bind(el)
   })
 
 }
