@@ -89,6 +89,29 @@ final class PushRoutes(store: PushStore, push: PushService, protected val sessio
 「別のユーザーの端末を上書きしない」（`keepOwner`）と「古いものから消す」（`maxPerUser`）は `PushStore` の引数です。
 2 つ目の引数は、lib の `PushService` か、VAPID の公開鍵の文字列です（自前の送信の仕組みを持つ skorimako は `push.publicKey` を渡す）。
 
+### 観測のリソース（版・環境。`sbirds.observe.Telemetry`）
+
+`Telemetry.resource(service, version, runtime)` は、OpenTelemetry のリソースに次を付けます（`OTEL_RESOURCE_ATTRIBUTES` に同じキーがあればそちらが優先）。
+
+| 属性 | 値 |
+|---|---|
+| `service.version` | 引数の version（空なら `dev`）。各サービスの Main は、jar の manifest の `Implementation-Version`（`<名前>.app` のパッケージ ＝ `<名前>-app.jar`）→ 起動時の `APP_VERSION` → `dev` の順で決める |
+| `service.namespace` | `sbirds` |
+| `deployment.environment.name` | `DEPLOY_ENV`（例: `production`・`staging`・`development`）。なければ `DEV_LOGIN=true` のとき `development`、どちらもなければ付けない |
+
+本番・検証の環境では `DEPLOY_ENV` を設定します（skorimako のエラーの集約は環境ごとに種類を分けるので、値を変えると別の種類として数え直しになる）。
+
+配布物（`scripts/dist.sh`）の jar の manifest には、次の版が入ります。
+
+- 本体の jar（`<名前>-<モジュール>.jar`。このリポジトリのモジュール）: `Implementation-Version` に
+  - `dist.sh` を動かすときに `APP_VERSION` があればその値
+  - なければ `<build.sbt の version から -SNAPSHOT を除いたもの>-<コミットの 12 桁>`。作業ツリーに未コミットの変更（追跡していない新しいファイルを含む）があれば末尾に `-dirty`。
+    例: `0.1.0-1a2b3c4d5e6f`・`0.1.0-1a2b3c4d5e6f-dirty`（skorimako はこの 12 桁をコミットとしてリンクにする）
+  - git が無い・リポジトリでないときは入れない（警告を出す。起動時の `APP_VERSION` か `dev` になる）
+- sbirds-lib の jar（`sbirds-<モジュール>.jar`）: そのソースの `git describe --tags --always --dirty`（GitHub のタグを参照していれば `v0.5.9`、
+  `SBIRDS_LIB` の手元の sbirds-lib なら `v0.5.9-2-g1a2b3c4-dirty` など）
+- どの jar にも `Implementation-Title`（jar の名前から `.jar` を除いたもの）を入れる。外から持ってきた依存の jar はそのまま写す
+
 ### 環境変数（`sbirds.http.Env`）
 
 `Config.scala` の `opt`・`int`・`enabled`・`required` の定義を消して、`import sbirds.http.Env.*` に置き換えます（ほかに `long`・`disabled`・`bool(name, default)`・`list`）。
@@ -430,6 +453,11 @@ sruru に登録したアプリケーションの名前（グループごとの�
 ## 共通スクリプトと道具
 
 - `scripts/`: 各サービスの `scripts/` に配る共通スクリプト（`lib.sh`・`dev-restart.sh`・`dist.sh`）。プロジェクトごとの設定は各サービスの `scripts/dev-env.sh` に書く。
+  - `dist.sh`: 配布物（`dist/lib/*.jar`・`dist/static`）を作る。jar の manifest の版は「観測のリソース」の節のとおり。
+  - `dev-restart.sh`（`lib.sh` の `run_sbt`）: sbt を裏で起動し、ログに準備完了の文言が出るまで待つ。失敗と見なすのは、sbt が終わったときと、
+    sbt の失敗の行（`[error] (…) Compilation failed`・`[error] Total time`・`Nonzero exit code`）が出たときだけ
+    （アプリの標準エラー出力の「`[error] WARNING: …`」などの警告では戻らない）。
+  - シェルの変数の直後に全角の文字を続けるときは `${var}` と書く（`$var（` はロケールによって変数名の一部として読まれる）。
   直したら `tools/sbirds sync-scripts` で配り、`tools/sbirds check-scripts` で揃っているか確かめる。
 - `templates/`: 同じ仕組みで配る、スクリプト以外の共通ファイル（`logback.xml`・`frontend/public/sw.js`・`frontend/vite-scalajs.js`）。
   配る先・サービスごとに残す行（sw.js の `const SKIP = `・`const CACHE = `）・配らないリポジトリ（logback.xml は skorimako）は `tools/sbirds` の `SHARED_FILES` に書く。

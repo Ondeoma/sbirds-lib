@@ -26,6 +26,9 @@ final case class Actor(id: String, name: String)
  * 送り先は OpenTelemetry の標準の環境変数で決める（`OTEL_EXPORTER_OTLP_ENDPOINT`・`OTEL_EXPORTER_OTLP_HEADERS` など）.
  * `OTEL_EXPORTER_OTLP_ENDPOINT` がなければ何も送らない（ログは標準出力だけ）.
  *
+ * リソースには service.version（引数）・service.namespace（sbirds）・deployment.environment.name（`DEPLOY_ENV`. Telemetry.environment）を付ける.
+ * `OTEL_RESOURCE_ATTRIBUTES` に同じキーがあればそちらが優先.
+ *
  * トレースの文脈は IOLocal に持ち（IOLocalContextStorage）、Java のライブラリ（logback）からも同じ文脈が見える.
  * そのため、ログにトレースの ID・操作したユーザーが付く.
  */
@@ -54,6 +57,22 @@ object Telemetry {
   def prepare(): Unit = System.setProperty("cats.effect.trackFiberContext", "true")
 
   /**
+   * 環境（リソースの deployment.environment.name）. `DEPLOY_ENV`（例: production・staging・development）、
+   * なければ `DEV_LOGIN=true` のとき development、どちらでもなければ None（送らない）.
+   */
+  def environment(env: Map[String, String]): Option[String] = {
+    def opt(k: String) = env.get(k).map(_.trim).filter(_.nonEmpty)
+    opt("DEPLOY_ENV").orElse(opt("DEV_LOGIN").filter(_.equalsIgnoreCase("true")).map(_ => "development"))
+  }
+
+  /** リソースに付ける属性（OTEL_RESOURCE_ATTRIBUTES で上書きできる）. version が空なら dev. */
+  def resourceAttributes(version: String, env: Map[String, String]): Map[String, String] =
+    Map(
+      "service.version" -> Option(version).map(_.trim).filter(_.nonEmpty).getOrElse("dev"),
+      "service.namespace" -> "sbirds"
+    ) ++ environment(env).map("deployment.environment.name" -> _)
+
+  /**
    * 起動する. service はサービスの名前（`OTEL_SERVICE_NAME` があればそちら）、version はリソースの service.version.
    * 送り先がないときも作る（ログのユーザー・トレースの ID の仕組みは同じに動き、送らないだけ）.
    */
@@ -66,7 +85,6 @@ object Telemetry {
     val defaults = Map(
       "otel.sdk.disabled" -> (!enabled).toString,
       "otel.service.name" -> service,
-      "otel.resource.attributes" -> s"service.version=$version,service.namespace=sbirds",
       "otel.exporter.otlp.protocol" -> "http/protobuf",
       "otel.traces.exporter" -> "otlp",
       "otel.metrics.exporter" -> "otlp",
@@ -77,8 +95,17 @@ object Telemetry {
       // baggage（操作したユーザーの ID・名前）は外向きの要求に載せない（Webhook やプッシュの送り先に漏れる）
       "otel.propagators" -> "tracecontext"
     )
+    // リソースの属性は既定値として先に置き、自動設定のリソース（OTEL_RESOURCE_ATTRIBUTES・OTEL_SERVICE_NAME を含む）で上書きする
+    val attrs = resourceAttributes(version, env)
     for {
-      otel <- OtelJava.autoConfigured[IO](_.addPropertiesSupplier(() => defaults.asJava))
+      otel <- OtelJava.autoConfigured[IO](
+        _.addPropertiesSupplier(() => defaults.asJava)
+          .addResourceCustomizer { (res, _) =>
+            val b = io.opentelemetry.api.common.Attributes.builder()
+            attrs.foreach((k, v) => b.put(k, v))
+            io.opentelemetry.sdk.resources.Resource.create(b.build()).merge(res)
+          }
+      )
       _ <- Resource.eval(IO(OpenTelemetryAppender.install(otel.underlying)))
       _ <- Resource.fromAutoCloseable(IO(RuntimeTelemetry.create(otel.underlying)))
       _ <- {
@@ -95,7 +122,8 @@ object Telemetry {
       _ <- Resource.eval(DbTelemetry.init)
       _ <- Resource.eval(IO(org.slf4j.LoggerFactory.getLogger("telemetry").info(
         if enabled then
-          s"OpenTelemetry: ${env.getOrElse("OTEL_EXPORTER_OTLP_ENDPOINT", "")} へ送ります（service.name=${env.getOrElse("OTEL_SERVICE_NAME", service)}）"
+          s"OpenTelemetry: ${env.getOrElse("OTEL_EXPORTER_OTLP_ENDPOINT", "")} へ送ります（service.name=${env.getOrElse("OTEL_SERVICE_NAME", service)}・" +
+            s"service.version=${attrs("service.version")}・deployment.environment.name=${attrs.getOrElse("deployment.environment.name", "なし")}）"
         else "OpenTelemetry: OTEL_EXPORTER_OTLP_ENDPOINT が未設定のため送りません"
       )))
     } yield t
