@@ -25,11 +25,13 @@ class EnvSpec extends munit.FunSuite {
     ).foreach(u => assert(!Env.localUrl(u), u))
   }
 
-  test("devLogin: 公開 URL が手元のときだけ有効. 手元でなければ起動させない") {
+  test("devLogin: 公開 URL が手元か、プレビューのときだけ有効. どちらでもなければ起動させない") {
     assertEquals(env().devLogin("https://skea.example.com"), Right(false))
     assertEquals(env("DEV_LOGIN" -> "false").devLogin("http://localhost:8090"), Right(false))
     assertEquals(env("DEV_LOGIN" -> "true").devLogin("http://localhost:8090"), Right(true))
     assert(env("DEV_LOGIN" -> "true").devLogin("https://skea.example.com").isLeft)
+    assertEquals(env("DEV_LOGIN" -> "true", "DEPLOY_ENV" -> "preview").devLogin("https://a--skea.pv.example.com"), Right(true))
+    assert(env("DEV_LOGIN" -> "true", "DEPLOY_ENV" -> "production").devLogin("https://skea.example.com").isLeft)
     assert(env("DEV_LOGIN" -> "TRUE").devLogin("http://192.168.1.10:8090").isLeft)
   }
 }

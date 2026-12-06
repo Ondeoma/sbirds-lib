@@ -28,15 +28,24 @@ class Env(read: String => Option[String]) {
   def list(name: String): List[String] = opt(name).toList.flatMap(_.split("[,\\s]+").map(_.trim).filter(_.nonEmpty))
 
   /**
-   * DEV_LOGIN（開発用のログイン）が有効か. 名前だけでだれにでも（管理者にも）なれるので、公開 URL が手元（Env.localUrl）のときだけ使える.
-   * true なのに公開 URL が手元でなければ Left（設定の誤りとして起動させない）.
+   * DEV_LOGIN（開発用のログイン）が有効か. 名前だけでだれにでも（管理者にも）なれるので、公開 URL が手元（Env.localUrl）のときか、
+   * プレビュー（`DEPLOY_ENV=preview`. sweka が渡す. 入口で sweka のログインを通った人しか届かない）のときだけ使える.
+   * true なのにどちらでもなければ Left（設定の誤りとして起動させない）.
    */
   def devLogin(publicUrl: String): Either[String, Boolean] =
     if !enabled("DEV_LOGIN") then Right(false)
-    else Either.cond(Env.localUrl(publicUrl), true, "DEV_LOGIN は PUBLIC_URL が localhost のときだけ使えます")
+    else
+      Either.cond(
+        Env.localUrl(publicUrl) || opt("DEPLOY_ENV").contains(Env.Preview),
+        true,
+        s"DEV_LOGIN は PUBLIC_URL が localhost か、DEPLOY_ENV=${Env.Preview} のときだけ使えます"
+      )
 }
 
 object Env extends Env(sys.env.get) {
+
+  /** プレビュー（sweka が作る一時的な環境）を表す DEPLOY_ENV の値. */
+  val Preview = "preview"
 
   /** 手元の URL か（ホストが localhost・127.0.0.1・[::1]・*.localhost）. */
   def localUrl(url: String): Boolean =

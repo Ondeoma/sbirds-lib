@@ -97,7 +97,7 @@ final class PushRoutes(store: PushStore, push: PushService, protected val sessio
 |---|---|
 | `service.version` | 引数の version（空なら `dev`）。各サービスの Main は、jar の manifest の `Implementation-Version`（`<名前>.app` のパッケージ ＝ `<名前>-app.jar`）→ 起動時の `APP_VERSION` → `dev` の順で決める |
 | `service.namespace` | `sbirds` |
-| `deployment.environment.name` | `DEPLOY_ENV`（例: `production`・`staging`・`development`）。なければ `DEV_LOGIN=true` のとき `development`、どちらもなければ付けない |
+| `deployment.environment.name` | `DEPLOY_ENV`（例: `production`・`staging`・`preview`・`development`。`preview` は sweka のプレビューで、DEV_LOGIN も使える）。なければ `DEV_LOGIN=true` のとき `development`、どちらもなければ付けない |
 
 本番・検証の環境では `DEPLOY_ENV` を設定します（skorimako のエラーの集約は環境ごとに種類を分けるので、値を変えると別の種類として数え直しになる）。
 
