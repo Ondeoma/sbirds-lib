@@ -1,6 +1,7 @@
 package sbirds.storage
 
 import cats.effect.*
+import cats.syntax.all.*
 import fs2.Stream
 import fs2.io.file.Path
 import munit.CatsEffectSuite
@@ -46,6 +47,34 @@ class BlobStoreSpec extends CatsEffectSuite {
     } yield {
       assertEquals((yes, no, got, missing), (true, false, true, false))
       assertEquals(body, "abc")
+    }
+  }
+
+  test("MemoryBlobStore: 置く・範囲で読む・複製・消す") {
+    val store = new MemoryBlobStore
+    val file = Path.fromNioPath(java.nio.file.Files.createTempFile("blob", ".bin"))
+    def read(r: Option[(BlobMeta, Stream[IO, Byte])]) =
+      r.traverse((m, body) => body.compile.to(Array).map(b => (m, new String(b))))
+    for {
+      _ <- IO.blocking(java.nio.file.Files.writeString(file.toNioPath, "abcdef"))
+      _ <- store.put("k", file, "text/plain")
+      all <- store.get("k").flatMap(read)
+      part <- store.get("k", Some((1L, Some(2L)))).flatMap(read)
+      tail <- store.get("k", Some((4L, None))).flatMap(read)
+      outside <- store.get("k", Some((6L, None)))
+      copied <- store.copy("k", "k2")
+      notCopied <- store.copy("x", "y")
+      _ <- store.delete("k")
+      left <- store.exists("k")
+      _ <- IO.blocking(java.nio.file.Files.deleteIfExists(file.toNioPath))
+    } yield {
+      assertEquals(all.map(_._2), Some("abcdef"))
+      assertEquals(part, Some((BlobMeta("text/plain", 2, 6, Some((1L, 2L))), "bc")))
+      assertEquals(tail.map(_._2), Some("ef"))
+      assertEquals(outside, None)
+      assertEquals((copied, notCopied, left), (true, false, false))
+      assertEquals(store.keys, List("k2"))
+      assertEquals(store.bytes("k2").map(new String(_)), Some("abcdef"))
     }
   }
 }
