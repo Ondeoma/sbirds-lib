@@ -12,7 +12,9 @@ SHARED_SCRIPTS="lib.sh dev-restart.sh dist.sh"
 # 配る先のファイルが無いリポジトリには配らない（その仕組みを使っていない）.
 SHARED_FILES='logback.xml|modules/app/src/main/resources/logback.xml||skorimako
 sw.js|frontend/public/sw.js|const CACHE = ;const SKIP = |
-vite-scalajs.js|frontend/vite-scalajs.js||'
+vite-scalajs.js|frontend/vite-scalajs.js||
+ha-up.sh|scripts/ha-up.sh||
+haproxy.cfg|deploy/docker/haproxy.cfg||skorimako skereru stiti skotare skakapo'
 
 usage() {
   cat <<'USAGE'
@@ -25,7 +27,7 @@ usage() {
   fmt-check           全リポジトリで scalafmtCheckAll scalafmtSbtCheck を実行する
   test                全リポジトリで sbt test を実行し、結果をまとめる（ログは /tmp/sbirds-test-<名前>.log）
   sync-scripts        sbirds-lib/scripts の共通スクリプトと、sbirds-lib/templates の共通ファイル
-                      （logback.xml・sw.js・vite-scalajs.js）を各リポジトリに配る
+                      （logback.xml・sw.js・vite-scalajs.js・ha-up.sh・haproxy.cfg）を各リポジトリに配る
   check-scripts       各リポジトリの共通スクリプト・共通ファイルが sbirds-lib と同じか確かめる（違えば終了コード 1）
   lib-version         各リポジトリが参照している sbirds-lib のタグを一覧する
   lib-bump <タグ>     各リポジトリの build.sbt の sbirds-lib の参照を <タグ> に書き換える（コミットはしない）

@@ -1,5 +1,7 @@
 package sbirds.http
 
+import com.comcast.ip4s.{Host, ipv4}
+
 /**
  * 環境変数からの設定の読み取り（各サービスの Config.scala で使う）. 値は前後の空白を除き、空なら「無い」として扱う.
  * {{{
@@ -28,6 +30,25 @@ class Env(read: String => Option[String]) {
   def list(name: String): List[String] = opt(name).toList.flatMap(_.split("[,\\s]+").map(_.trim).filter(_.nonEmpty))
 
   /**
+   * 待ち受けるアドレス（BIND_HOST）. 無ければ、開発用のログインのときは 127.0.0.1（外から届かないように）、それ以外は 0.0.0.0.
+   * 前からある別の名前（skiwi・skereru の HTTP_BIND など）は legacy に並べると、BIND_HOST が無いときに順に読む.
+   * IP アドレスかホスト名でなければ Left.
+   */
+  def bindHost(devLogin: Boolean, legacy: String*): Either[String, Host] = ("BIND_HOST" +: legacy).iterator.flatMap(n =>
+    opt(n).map(n -> _)
+  ).nextOption() match {
+    case None => Right(if devLogin then Env.Loopback else Env.AnyHost)
+    case Some((n, h)) => Host.fromString(h).toRight(s"$n は IP アドレスかホスト名で書いてください")
+  }
+
+  /**
+   * ノードの名前（NODE_ID. JobLock の持ち主・ヘルスチェックの応答などに使う. ノードごとに違う値）.
+   * 無ければホスト名に乱数の 8 文字を足す（呼ぶたびに変わるので、起動時に 1 回だけ読んで覚える）. 100 文字まで.
+   */
+  def nodeId: String =
+    opt("NODE_ID").getOrElse(Env.hostName + "-" + java.util.UUID.randomUUID().toString.take(8)).take(100)
+
+  /**
    * DEV_LOGIN（開発用のログイン）が有効か. 名前だけでだれにでも（管理者にも）なれるので、公開 URL が手元（Env.localUrl）のときか、
    * プレビュー（`DEPLOY_ENV=preview`. sweka が渡す. 入口で sweka のログインを通った人しか届かない）のときだけ使える.
    * true なのにどちらでもなければ Left（設定の誤りとして起動させない）.
@@ -46,6 +67,13 @@ object Env extends Env(sys.env.get) {
 
   /** プレビュー（sweka が作る一時的な環境）を表す DEPLOY_ENV の値. */
   val Preview = "preview"
+
+  /** 待ち受けのアドレスの既定（bindHost）: 開発用のログインのとき・それ以外. */
+  val Loopback: Host = ipv4"127.0.0.1"
+  val AnyHost: Host = ipv4"0.0.0.0"
+
+  /** このマシンのホスト名（引けなければ node）. */
+  def hostName: String = scala.util.Try(java.net.InetAddress.getLocalHost.getHostName).getOrElse("node")
 
   /** 手元の URL か（ホストが localhost・127.0.0.1・[::1]・*.localhost）. */
   def localUrl(url: String): Boolean =

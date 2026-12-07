@@ -34,6 +34,12 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case ClusterHeartbeatFailed extends LibErrorCode("SBL-9103", 500, "ノードのハートビートに失敗しました")
   case ClusterLeaveFailed extends LibErrorCode("SBL-9104", 500, "ノードの登録を消せませんでした")
   case ClusterRefreshFailed extends LibErrorCode("SBL-9105", 500, "生きているノードの一覧を読めませんでした")
+  case DatabaseNotReady extends LibErrorCode("SBL-9201", 503, "データベースに接続できません（つながるまで再試行します）")
+  case MigrateNotPrimary
+    extends LibErrorCode("SBL-9202", 503, "マイグレーションの接続先がプライマリではありません（DB の切り替わりの最中かもしれません）")
+  case MigrationLost extends LibErrorCode("SBL-9203", 503, "適用したはずのマイグレーションが履歴にありません（DB の切り替わりで失われた可能性があります）")
+  case MigrationConflict
+    extends LibErrorCode("SBL-9204", 500, "マイグレーションが DB の今の状態と合いません（列・表がすでにあるなど）。履歴の表と実際の表を確かめてください")
 }
 
 /**

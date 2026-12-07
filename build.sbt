@@ -131,6 +131,7 @@ lazy val mail = (project in file("modules/mail"))
 // ファイルの保存先（S3 互換のオブジェクトストレージ）
 lazy val storage = (project in file("modules/storage"))
   .settings(name := "sbirds-storage")
+  .dependsOn(observe)
   .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(

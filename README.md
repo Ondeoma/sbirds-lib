@@ -23,13 +23,13 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 | `sharedJVM` / `sharedJS` | `sbirds.shared` | 日時（Timestamp）、エラーの応答（ErrorDto）、エラーコード（ErrorCode・AppError・LibErrorCode）、戻り先のパスの確認（SafePath）、WebRTC の ICE サーバー（`IceServer`） |
 | `observe` | `sbirds.observe` | OpenTelemetry（ログ・メトリクス・トレース）、コード付きのログ（`Log.report`） |
 | `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`） |
-| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`） |
+| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`） |
 | `net` | `sbirds.net` | SSRF 対策: アドレスの判定表（`NetAddress`）、宛先の確認と、確かめた IP にそのままつなぐクライアント・ソケット（`NetGuard`） |
 | `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`） |
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
 | `push` | `sbirds.push` | Web Push（VAPID）による通知、購読の API（`PushRoutes`） |
 | `mail` | `sbirds.mail` | SMTP でのメールの送信 |
-| `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ |
+| `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・トレースのスパンつき） |
 | `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`） |
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
 | `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ |
@@ -66,7 +66,45 @@ bus.subscribe(List("channel"), onConnect = resync)((ch, payload) => handle(paylo
 // 複数台の構成（skiwi・stiti）. NODE_URL・NODE_ID・CLUSTER_SECRET を読む. 表 cluster_node は各サービスで作る（Cluster.scala の説明）
 val cluster = ClusterConfig.fromEnv().map(_.map(c => new Cluster(c, new ClusterStore(xa))))
 cluster.loop((before, now) => rebalance(now))               // IO[Nothing]. 停止時は cluster.leave
+// 定期処理を 1 ノードだけで動かす. 持ち主はノードの名前（Env.nodeId: NODE_ID か、ホスト名と乱数. 起動時に 1 回だけ読む）
+val lock = new JobLock(xa, sbirds.http.Env.nodeId)
 ```
+
+#### 複数台の構成での注意（ノードのメモリに持つもの）
+
+- 定期的な処理（期限切れの削除など）は `JobLock` で 1 ノードだけが動かす（表 `job_lock` は各サービスのマイグレーションで作る）。
+  ノードのディスクを片付ける処理だけは各ノードで動かす。
+- ノードのメモリの覚え（トークン・一覧など）を変更のときに忘れるなら、`PgBus` でほかのノードにも知らせる（skakapo の `CacheNotice`）。
+  知らせを受ける接続が切れていた間の知らせは失われるので、`onConnect` で全部忘れる。
+- 総当たりを防ぐ回数（パスワードの失敗など）は、ノードのメモリでなく `SharedCounter`（表 `rate_counter`）で数える。
+- 画面への知らせ（SSE）を DB の変更履歴から作るときは、番号の順にコミットされるとは限らないので `GapCursor`（番号の表）・
+  `SeenWindow`（時刻で読み直す表）で読む（smohua・skawau の `EventFeed`）。
+
+```scala
+// 変更履歴: where id > ${c.last} or id = any(${c.pending.toArray}) order by id limit 1000
+val (next, fresh) = cursor.advance(rows.map(_.id), nowMillis)      // fresh: 初めて読んだ番号（これだけを配る）
+// 通知: where at > now() - 窓 を毎回読み、初めての行だけを配る
+val (seen2, freshIds) = seen.advance(rows.map(_.id), nowMillis)
+// 全ノードで共有する回数（窓は最初に数えたときから）. 窓の過ぎた行は purge で消す
+val counter = new SharedCounter(xa)
+counter.hit(s"link-password:$id", 15.minutes)   // IO[Int]. 今の窓の回数
+counter.count(key)                              // 数えずに読む
+```
+
+#### マイグレーションの再試行（`Database.migrateWithRetry`）
+
+各サービスの Main は、起動の最初にこれを呼びます（各サービスにあった独自の `migrateWithRetry` の代わり）。
+
+```scala
+n <- Database.migrateWithRetry(cfg.db, notReady = ErrorCode.DatabaseNotReady)   // サービスのコードでログに出す
+n <- Database.migrateWithRetry(cfg.db)                                          // サービスにコードが無ければ SBL-9201
+Database.migrateWithRetry(cfg.db, attempts = 60, every = 2.seconds, notReady = …)  // 既定は 60 回・2 秒おき
+```
+
+- つながらない・接続先がプライマリでない（SBL-9202）・切り替わりで適用が失われた（SBL-9203）は、`notReady` のコードでログに出して再試行する。
+- DB の今の状態と合わない（`MigrationConflict`. SBL-9204。列・表がすでにあるなど）と、Flyway の検証の失敗（`FlywayValidateException`. チェックサムの違いなど）は、
+  何度やっても同じなので、再試行せずにそのコードでログに出して止まる。
+- 移行の SQL と `flyway_schema_history` の行は 1 つのトランザクションでコミットする（`Database.flyway` の説明）。
 
 ### プッシュ通知の購読の API（`sbirds.push.PushRoutes`）
 
@@ -112,10 +150,28 @@ final class PushRoutes(store: PushStore, push: PushService, protected val sessio
   `SBIRDS_LIB` の手元の sbirds-lib なら `v0.5.9-2-g1a2b3c4-dirty` など）
 - どの jar にも `Implementation-Title`（jar の名前から `.jar` を除いたもの）を入れる。外から持ってきた依存の jar はそのまま写す
 
+### ファイルの保存先（`sbirds.storage`）
+
+```scala
+S3BlobStore.resource(cfg.s3).evalTap(_.ensureBucket)          // Resource[IO, S3BlobStore]. 設定は S3Config
+store.get(key)                                               // 全体. IO[Option[(BlobMeta, Stream[IO, Byte])]]
+store.get(key, Some((from, Some(to))))                       // 範囲（HTTP の Range. 終了が None なら最後まで）. 範囲が外なら None
+```
+
+`BlobMeta` の `size` は返す中身の大きさ、`total` は全体の大きさ、`range` は返した範囲（両端を含む）です。範囲を扱えない `BlobStore`
+（テスト用の実装など）は、範囲を指定しても全体を返します（`range` が None）。`BlobMeta(contentType, size)` は全体を返すときの形です。
+`S3BlobStore` の読み書きは、トレースのスパン（`s3.put`・`s3.get`・`s3.delete`・`s3.copy`）になります。
+
 ### 環境変数（`sbirds.http.Env`）
 
 `Config.scala` の `opt`・`int`・`enabled`・`required` の定義を消して、`import sbirds.http.Env.*` に置き換えます（ほかに `long`・`disabled`・`bool(name, default)`・`list`）。
 `list` はカンマと空白のどちらでも区切ります。
+
+待ち受けるアドレスは `bindHost(devLogin)` で読みます（`Either[String, Host]`。Config の for の中で `bind <- bindHost(devLogin)`）。
+
+- `BIND_HOST` があればその値（IP アドレスかホスト名。それ以外は Left）。
+- 無ければ、開発用のログインのときは `127.0.0.1`（外から届かないように）、それ以外は `0.0.0.0`（`Env.Loopback`・`Env.AnyHost`）。
+- 前からある別の名前は後ろに並べると、`BIND_HOST` が無いときに順に読みます（skiwi・skereru は `bindHost(devLogin, "HTTP_BIND")`）。
 
 ### 画面の配信とヘルスチェック（`Spa`・`Health`）
 
@@ -160,8 +216,8 @@ BodyLimit.request(req, max)(new TooLarge(max))                               // 
 ### 回数の制限の設定（`RateLimitConfig`）
 
 ```scala
-rate <- RateLimitConfig.fromEnv()   // RATE_LIMIT_AUTH（20）・RATE_LIMIT_PUBLIC（120）・TRUSTED_PROXIES. 誤りは Left(文言)
-// 全サービス共通の数え方（IP ごと・1分あたり・ノードごと）. サービスは、追加で数えるパスと対象から外すパスだけを渡す
+rate <- RateLimitConfig.fromEnv()   // RATE_LIMIT_AUTH（20）・RATE_LIMIT_PUBLIC（120）・TRUSTED_PROXIES・RATE_LIMIT_NODES（1）. 誤りは Left(文言)
+// 全サービス共通の数え方（IP ごと・1分あたり）. サービスは、追加で数えるパスと対象から外すパスだけを渡す
 RateLimit.standard(routes, rate, ErrorCode.TooManyRequests)()
 RateLimit.standard(routes, rate, ErrorCode.TooManyRequests, clock) { b =>
   val submit = b.counter(submitPerMinute)                                          // サービス独自の枠
@@ -183,6 +239,11 @@ RateLimit.standard(routes, rate, ErrorCode.TooManyRequests, clock) { b =>
 | 数えない | それ以外（ログインした人・API キーの API、`/mcp` など） |
 
 `extra`（2つめの引数）は共通の数え方より先に見ます。上限を超えたら 429（`code`）と `Retry-After` を返します。
+
+数えるのは各ノードのメモリです。複数台の構成では、前段のロードバランサーが振り分けるノードの数を `RATE_LIMIT_NODES` に設定すると、
+1 台あたりの上限をその数で割ります（切り上げ。`b.counter(…)` の独自の枠も同じ）。ラウンドロビンでは 1 つの IP の要求が各ノードにほぼ均等に届くので、
+全体の上限が設定の値に近くなります（設定しないと、全体ではノードの数だけ増えます）。ノードが止まっている間は、全体の上限がその分だけ厳しくなります。
+総当たりを防ぐ回数のように正確に数えたいものは、`SharedCounter`（DB）で数えます。
 数え方が別のサービス（sruru）は、`RateLimit(routes, trusted, code)(rules)`・`RateLimit.keyed` に、どのカウンタで数えるかを全部渡します。
 
 ### 戻り先のパスの確認（`sbirds.shared.SafePath`）
@@ -457,9 +518,16 @@ sruru に登録したアプリケーションの名前（グループごとの�
   - `dev-restart.sh`（`lib.sh` の `run_sbt`）: sbt を裏で起動し、ログに準備完了の文言が出るまで待つ。失敗と見なすのは、sbt が終わったときと、
     sbt の失敗の行（`[error] (…) Compilation failed`・`[error] Total time`・`Nonzero exit code`）が出たときだけ
     （アプリの標準エラー出力の「`[error] WARNING: …`」などの警告では戻らない）。
+  - 複数台の構成の試験（`lib.sh` の `ha_*`）: 各サービスの `docker-compose.ha.yml`（アプリのノードは `app1`… か `node-a`…、入口は `haproxy` か `lb`、
+    Patroni の DB は `pg1`…）を、`scripts/ha-up.sh`（`ha_up`. 配布物とイメージを作って起動する）で立ち上げる。
+    `scripts/ha-test.sh` は `ha_create`・`ha_read`・`ha_count`（と任意の `ha_prepare`・`ha_extra`）を定義して `ha_check` を呼ぶ。
+    `ha_check` は、全ノードへの作成と読み出し → ノードを 1 台止めて続けられるか → Patroni があればプライマリを止めて切り替わるか → 件数、を確かめる。
+    `ha_api` は Origin と画面の専用のヘッダー（`X-<サービス>`）を付けるので、CSRF の確認を通る。
+    sbirds-deploy の `plan.py check` は、`ha: true` の宣言と `scripts/ha-up.sh` の有無が合っているかを確かめる。
   - シェルの変数の直後に全角の文字を続けるときは `${var}` と書く（`$var（` はロケールによって変数名の一部として読まれる）。
   直したら `tools/sbirds sync-scripts` で配り、`tools/sbirds check-scripts` で揃っているか確かめる。
-- `templates/`: 同じ仕組みで配る、スクリプト以外の共通ファイル（`logback.xml`・`frontend/public/sw.js`・`frontend/vite-scalajs.js`）。
-  配る先・サービスごとに残す行（sw.js の `const SKIP = `・`const CACHE = `）・配らないリポジトリ（logback.xml は skorimako）は `tools/sbirds` の `SHARED_FILES` に書く。
+- `templates/`: 同じ仕組みで配る、スクリプト以外の共通ファイル（`logback.xml`・`frontend/public/sw.js`・`frontend/vite-scalajs.js`・
+  `scripts/ha-up.sh`・`deploy/docker/haproxy.cfg`（複数台の構成の試験の入口））。配る先のファイルがすでにあるリポジトリにだけ配る。
+  配る先・サービスごとに残す行（sw.js の `const SKIP = `・`const CACHE = `）・配らないリポジトリ（logback.xml は skorimako、haproxy.cfg は独自の設定を持つ skorimako・skereru・stiti・skotare・skakapo）は `tools/sbirds` の `SHARED_FILES` に書く。
   ひな形の中の `@SERVICE@` はリポジトリの名前に置き換わる。
 - `tools/sbirds`: sbirds の全リポジトリをまとめて扱う道具（`status`・`pull`・`test`・`fmt-check`・`lib-bump` など。`tools/sbirds help` で一覧）。

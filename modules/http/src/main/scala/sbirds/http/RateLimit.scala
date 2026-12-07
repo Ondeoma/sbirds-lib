@@ -12,7 +12,7 @@ import scala.concurrent.duration.FiniteDuration
 
 /**
  * 1分ごとの窓で数える（窓が変わったら数え直すので、覚える量はその1分に来た IP の数まで）.
- * limit は1分あたりの上限. 各ノードのメモリで数えるので、複数のノードで動かすと上限はノードの数だけ増える.
+ * limit は1分あたりの上限. 各ノードのメモリで数える（複数台の構成では RateLimitConfig.nodes で 1 台あたりの上限を割る）.
  */
 final class RateCounter(limit: Int, clock: IO[FiniteDuration] = IO.realTime) {
   private val counts = Ref.unsafe[IO, (Long, Map[String, Int])]((0L, Map.empty))
@@ -34,17 +34,36 @@ final class RateCounter(limit: Int, clock: IO[FiniteDuration] = IO.realTime) {
  * auth はログイン（/auth/…・/oauth/authorize）、public は公開の入口（/oauth/token・/oauth/revoke・/api/public/…）.
  * どのパスをどちらで数えるかは RateLimit.standard で全サービス共通に決めている.
  * trustedProxies はリバースプロキシの IP か CIDR. そこから来た要求だけ X-Forwarded-For を信じる.
+ * nodes は前段のロードバランサーが振り分けるノードの数. 数えるのは各ノードのメモリなので、そのままでは全体の上限がノードの数だけ増える.
+ * ラウンドロビンで振り分けると 1 つの IP の要求は各ノードにほぼ均等に届くので、1 台あたりの上限を nodes で割って（切り上げ）全体の上限に近づける
+ * （ノードが止まっている間は、全体の上限がその分だけ厳しくなる）.
  */
 final case class RateLimitConfig(authPerMinute: Int = 20,
                                  publicPerMinute: Int = 120,
-                                 trustedProxies: List[Cidr[IpAddress]] = Nil)
+                                 trustedProxies: List[Cidr[IpAddress]] = Nil,
+                                 nodes: Int = 1) {
+
+  /** 1 台あたりの上限（0 以下はそのまま. 数えない）. */
+  def perNode(perMinute: Int): Int = if (perMinute <= 0 || nodes <= 1) perMinute else (perMinute + nodes - 1) / nodes
+}
 
 object RateLimitConfig {
 
-  /** 環境変数 RATE_LIMIT_AUTH（既定 20）・RATE_LIMIT_PUBLIC（既定 120）・TRUSTED_PROXIES（カンマか空白で区切った IP か CIDR）から読む. */
+  /**
+   * 環境変数 RATE_LIMIT_AUTH（既定 20）・RATE_LIMIT_PUBLIC（既定 120）・TRUSTED_PROXIES（カンマか空白で区切った IP か CIDR）・
+   * RATE_LIMIT_NODES（ノードの数. 既定 1. 1 より小さい値・数でない値は Left）から読む.
+   */
   def fromEnv(env: Env = Env): Either[String, RateLimitConfig] =
-    RateLimit.trustedProxies(env).map(proxies =>
-      RateLimitConfig(env.int("RATE_LIMIT_AUTH").getOrElse(20), env.int("RATE_LIMIT_PUBLIC").getOrElse(120), proxies)
+    for {
+      proxies <- RateLimit.trustedProxies(env)
+      nodes <- env.opt("RATE_LIMIT_NODES").fold[Either[String, Int]](Right(1))(s =>
+        s.toIntOption.filter(_ >= 1).toRight(s"RATE_LIMIT_NODES は 1 以上の数で書いてください（「$s」）")
+      )
+    } yield RateLimitConfig(
+      env.int("RATE_LIMIT_AUTH").getOrElse(20),
+      env.int("RATE_LIMIT_PUBLIC").getOrElse(120),
+      proxies,
+      nodes
     )
 }
 
@@ -94,12 +113,12 @@ object RateLimit {
 
   /** standard に渡す extra から使う枠. auth・public は設定の枠（0 なら空）、skip は「数えない」. */
   final class Buckets(cfg: RateLimitConfig, clock: IO[FiniteDuration]) {
-    val auth: List[RateCounter] = RateLimit.counter(cfg.authPerMinute, clock).toList
-    val public: List[RateCounter] = RateLimit.counter(cfg.publicPerMinute, clock).toList
+    val auth: List[RateCounter] = RateLimit.counter(cfg.perNode(cfg.authPerMinute), clock).toList
+    val public: List[RateCounter] = RateLimit.counter(cfg.perNode(cfg.publicPerMinute), clock).toList
     val skip: List[RateCounter] = Nil
 
-    /** サービス独自の枠（同じ時計で数える. 0 以下なら空）. public ++ counter(…) のように重ねて使う. */
-    def counter(perMinute: Int): List[RateCounter] = RateLimit.counter(perMinute, clock).toList
+    /** サービス独自の枠（全体の 1 分あたりの回数. 同じ時計で数え、1 台あたりは nodes で割る. 0 以下なら空）. public ++ counter(…) のように重ねて使う. */
+    def counter(perMinute: Int): List[RateCounter] = RateLimit.counter(cfg.perNode(perMinute), clock).toList
   }
 
   /** パスの区切りごとの文字列（デコード済み）で照合する: case RateLimit.Path("api" :: "rooms" :: _ :: "join" :: Nil) => … */

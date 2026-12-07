@@ -102,4 +102,31 @@ class RateLimitSpec extends CatsEffectSuite {
       assertEquals(a ++ b, authLimited :+ Status.Ok)
     }
   }
+
+  test("nodes: 1 台あたりの上限をノードの数で割る（切り上げ. 0 は数えないまま）") {
+    val three = RateLimitConfig(authPerMinute = 20, publicPerMinute = 120, nodes = 3)
+    assertEquals(three.perNode(20), 7)
+    assertEquals(three.perNode(120), 40)
+    assertEquals(three.perNode(0), 0)
+    assertEquals(RateLimitConfig(nodes = 1).perNode(20), 20)
+    assertEquals(RateLimitConfig(nodes = 50).perNode(20), 1)
+    val app = RateLimit.standard(
+      ok,
+      RateLimitConfig(authPerMinute = 4, publicPerMinute = 3, nodes = 2),
+      clock = IO.pure(
+        10.minutes
+      )
+    )().orNotFound
+    statuses(app, 3, from("203.0.113.9", Method.GET, uri"/auth/login")).map(s =>
+      assertEquals(s, List(Status.Ok, Status.Ok, Status.TooManyRequests))
+    )
+  }
+
+  test("RATE_LIMIT_NODES: 既定 1. 1 より小さい値・数でない値は設定の誤り") {
+    def env(kv: (String, String)*) = new Env(Map(kv*).get)
+    assertEquals(RateLimitConfig.fromEnv(env()).map(_.nodes), Right(1))
+    assertEquals(RateLimitConfig.fromEnv(env("RATE_LIMIT_NODES" -> "3")).map(_.nodes), Right(3))
+    assert(RateLimitConfig.fromEnv(env("RATE_LIMIT_NODES" -> "0")).isLeft)
+    assert(RateLimitConfig.fromEnv(env("RATE_LIMIT_NODES" -> "x")).isLeft)
+  }
 }
