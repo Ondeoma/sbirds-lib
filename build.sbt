@@ -113,7 +113,7 @@ lazy val web = (project in file("modules/web"))
   .dependsOn(shared.js)
   .settings(
     libraryDependencies ++= Seq(
-      "io.github.ondeoma" %%% "scalactive" % "0.7.2"
+      "io.github.ondeoma" %%% "scalactive" % "0.7.3"
     )
   )
 
