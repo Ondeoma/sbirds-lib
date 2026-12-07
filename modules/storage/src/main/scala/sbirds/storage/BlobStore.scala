@@ -2,7 +2,7 @@ package sbirds.storage
 
 import cats.effect.*
 import fs2.Stream
-import fs2.io.file.Path
+import fs2.io.file.{Files, Path}
 
 /**
  * 取り出した中身の情報. size は返す中身の大きさ、total は全体の大きさ、range は返す範囲（範囲を指定して読んだとき. 両端を含む）.
@@ -30,4 +30,19 @@ trait BlobStore {
 
   /** 中身を別のキーに複製する（ページの複製用）。元がなければ false。 */
   def copy(from: String, to: String): IO[Boolean]
+
+  /**
+   * 置いてあるか. 既定の実装は読み始めてすぐにやめる（最初のかたまりだけ読む）.
+   * 中身を読まずに確かめられる保存先（S3BlobStore）は上書きする.
+   */
+  def exists(key: String): IO[Boolean] = get(key).flatMap {
+    case Some((_, body)) => body.head.compile.drain.as(true)
+    case None => IO.pure(false)
+  }
+
+  /** 中身をファイルに書き出す（既にあれば上書き）。元がなければ false。 */
+  def download(key: String, to: Path): IO[Boolean] = get(key).flatMap {
+    case Some((_, body)) => body.through(Files[IO].writeAll(to)).compile.drain.as(true)
+    case None => IO.pure(false)
+  }
 }

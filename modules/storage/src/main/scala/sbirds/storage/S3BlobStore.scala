@@ -70,6 +70,28 @@ final class S3BlobStore private (client: S3Client, bucket: String) extends BlobS
       ).sourceKey(from).destinationBucket(bucket).destinationKey(to).build())
     }.as(true).recover { case _: NoSuchKeyException => false })
 
+  /** 中身を読まずに確かめる（HEAD）. */
+  override def exists(key: String): IO[Boolean] =
+    span("head", key)(IO.blocking(client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build()))
+      .as(true).recover {
+        case _: NoSuchKeyException => false
+        case e: S3Exception if e.statusCode() == 404 => false
+      })
+
+  /** SDK でファイルに直接書き出す（既にあれば消してから）. */
+  override def download(key: String, to: Path): IO[Boolean] =
+    span("download", key)(IO.blocking {
+      java.nio.file.Files.deleteIfExists(to.toNioPath)
+      client.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build(), to.toNioPath)
+    }.as(true).recover { case _: NoSuchKeyException => false })
+
+  /** この接頭辞のものをすべて消す（spiwakawaka のリポジトリの削除など）. */
+  def deletePrefix(prefix: String): IO[Unit] =
+    span("delete_prefix", prefix)(IO.blocking {
+      val it = client.listObjectsV2Paginator(ListObjectsV2Request.builder().bucket(bucket).prefix(prefix).build())
+      it.contents().forEach(o => client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(o.key()).build()))
+    }.void)
+
   /** バケットがなければ作成する（開発環境向け。本番では事前作成を推奨）。 */
   def ensureBucket: IO[Unit] =
     IO.blocking {

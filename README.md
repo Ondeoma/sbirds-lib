@@ -29,7 +29,7 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
 | `push` | `sbirds.push` | Web Push（VAPID）による通知、購読の API（`PushRoutes`） |
 | `mail` | `sbirds.mail` | SMTP でのメールの送信 |
-| `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・トレースのスパンつき） |
+| `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・ファイルへの書き出し・接頭辞での削除・トレースのスパンつき） |
 | `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`） |
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
 | `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ |
@@ -156,11 +156,14 @@ final class PushRoutes(store: PushStore, push: PushService, protected val sessio
 S3BlobStore.resource(cfg.s3).evalTap(_.ensureBucket)          // Resource[IO, S3BlobStore]. 設定は S3Config
 store.get(key)                                               // 全体. IO[Option[(BlobMeta, Stream[IO, Byte])]]
 store.get(key, Some((from, Some(to))))                       // 範囲（HTTP の Range. 終了が None なら最後まで）. 範囲が外なら None
+store.exists(key)                                            // 置いてあるか（S3 は HEAD. 既定の実装は get で読み始める）
+store.download(key, path)                                    // ファイルに書き出す. 元がなければ false
+s3.deletePrefix(prefix)                                      // 接頭辞のものをすべて消す（S3BlobStore だけ）
 ```
 
 `BlobMeta` の `size` は返す中身の大きさ、`total` は全体の大きさ、`range` は返した範囲（両端を含む）です。範囲を扱えない `BlobStore`
 （テスト用の実装など）は、範囲を指定しても全体を返します（`range` が None）。`BlobMeta(contentType, size)` は全体を返すときの形です。
-`S3BlobStore` の読み書きは、トレースのスパン（`s3.put`・`s3.get`・`s3.delete`・`s3.copy`）になります。
+`S3BlobStore` の読み書きは、トレースのスパン（`s3.put`・`s3.get`・`s3.delete`・`s3.copy`・`s3.head`・`s3.download`・`s3.delete_prefix`）になります。
 
 ### 環境変数（`sbirds.http.Env`）
 

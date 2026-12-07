@@ -26,4 +26,26 @@ class BlobStoreSpec extends CatsEffectSuite {
     }
     store.get("k", Some((1L, Some(1L)))).map(r => assertEquals(r.map(_._1.range), Some(None)))
   }
+
+  test("exists・download の既定の実装: get で読む") {
+    val store = new BlobStore {
+      def put(key: String, file: Path, contentType: String) = IO.unit
+      def get(key: String) =
+        IO.pure(Option.when(key == "k")(BlobMeta("text/plain", 3) -> Stream.emits("abc".getBytes.toSeq).covary[IO]))
+      def delete(key: String) = IO.unit
+      def copy(from: String, to: String) = IO.pure(false)
+    }
+    val file = Path.fromNioPath(java.nio.file.Files.createTempFile("blob", ".bin"))
+    for {
+      yes <- store.exists("k")
+      no <- store.exists("x")
+      got <- store.download("k", file)
+      missing <- store.download("x", file)
+      body <- IO.blocking(new String(java.nio.file.Files.readAllBytes(file.toNioPath)))
+      _ <- IO.blocking(java.nio.file.Files.deleteIfExists(file.toNioPath))
+    } yield {
+      assertEquals((yes, no, got, missing), (true, false, true, false))
+      assertEquals(body, "abc")
+    }
+  }
 }
