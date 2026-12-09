@@ -28,7 +28,7 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 | `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す） |
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
 | `push` | `sbirds.push` | Web Push（VAPID）による通知、購読の API（`PushRoutes`） |
-| `mail` | `sbirds.mail` | SMTP でのメールの送信 |
+| `mail` | `sbirds.mail` | SMTP でのメールの送信。`MailContent`（段落・ボタン・コード・注意書き）から、文字の本文と HTML の両方を作る |
 | `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・ファイルへの書き出し・接頭辞での削除・トレースのスパンつき） |
 | `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`） |
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |

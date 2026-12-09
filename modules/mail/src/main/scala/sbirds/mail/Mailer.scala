@@ -2,7 +2,7 @@ package sbirds.mail
 
 import cats.effect.*
 import jakarta.mail.*
-import jakarta.mail.internet.{InternetAddress, MimeMessage}
+import jakarta.mail.internet.{InternetAddress, MimeBodyPart, MimeMessage, MimeMultipart}
 
 import java.util.{Date, Properties}
 
@@ -15,9 +15,14 @@ final case class SmtpConfig(host: String,
                             from: String,
                             timeoutMillis: Int = 15000)
 
-final case class Mail(to: String, toName: String, subject: String, body: String)
+/** メール. body は文字だけの本文. html があれば、文字の本文と HTML の両方を送る（multipart/alternative）. */
+final case class Mail(to: String, toName: String, subject: String, body: String, html: Option[String] = None)
 
 object Mail {
+
+  /** 中身（MailContent）から、文字の本文と HTML の両方を持つメールを作る. title は HTML の見出し（サービスの名前など）. */
+  def of(to: String, toName: String, subject: String, content: MailContent, title: String): Mail =
+    Mail(to, toName, subject, content.text, Some(content.html(title)))
 
   /** ヘッダーに入れる値（改行などの制御文字を空白にする. ヘッダーの注入を防ぐ）. */
   def headerValue(s: String): String = s.map(c => if (c.isControl) ' ' else c).trim
@@ -27,7 +32,7 @@ trait Mailer {
   def send(m: Mail): IO[Unit]
 }
 
-/** Jakarta Mail による送信。本文はUTF-8のプレーンテキスト。 */
+/** Jakarta Mail による送信。本文は UTF-8。HTML があれば、文字の本文と HTML の両方を送る. */
 final class SmtpMailer(cfg: SmtpConfig) extends Mailer {
 
   private val session: Session = {
@@ -66,9 +71,27 @@ final class SmtpMailer(cfg: SmtpConfig) extends Mailer {
       new InternetAddress(Mail.headerValue(m.to), Mail.headerValue(m.toName), "UTF-8")
     )
     msg.setSubject(Mail.headerValue(m.subject), "UTF-8")
-    msg.setText(m.body, "UTF-8")
+    m.html match {
+      case None => msg.setText(m.body, "UTF-8")
+      case Some(_) => msg.setContent(SmtpMailer.body(m))
+    }
     msg.setSentDate(new Date())
     Transport.send(msg)
+  }
+}
+
+object SmtpMailer {
+
+  /** 文字の本文と HTML の両方（multipart/alternative）. HTML を表示しないメールソフトのために、文字の本文を先に入れる. */
+  def body(m: Mail): MimeMultipart = {
+    val text = new MimeBodyPart()
+    text.setText(m.body, "UTF-8")
+    val html = new MimeBodyPart()
+    html.setContent(m.html.getOrElse(""), "text/html; charset=UTF-8")
+    val alt = new MimeMultipart("alternative")
+    alt.addBodyPart(text)
+    alt.addBodyPart(html)
+    alt
   }
 }
 
