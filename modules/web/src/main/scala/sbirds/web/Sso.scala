@@ -29,6 +29,7 @@ private final case class SsoAccounts(active: Option[String], accounts: List[SsoA
  *    sruru で使用中のアカウントが、このサービスでログインしているアカウントと違えば、そのアカウントで入り直す（/auth/login?login_hint=）.
  *  - 画面に戻ってきたとき（別のタブで sruru のアカウントを切り替えた後など）にも確かめる.
  *  - ヘッダーのメニュー（parts/AccountSwitcher）で、ほかのアカウントへの切り替え・アカウントの追加をする.
+ *  - ゲストでも開ける画面では、ログインしていないときに signInIfActive で sruru のアカウントを確かめて入る.
  * ID トークンに iss・aud・sub が無い（開発用のログイン・API キー）ときは何もしない.
  */
 object Sso {
@@ -61,16 +62,29 @@ object Sso {
     val now = js.Date.now()
     if (now - last >= 10000) {
       last = now
-      val i = new dom.RequestInit {}
-      i.method = dom.HttpMethod.GET
-      i.credentials = dom.RequestCredentials.include
-      val url = iss.stripSuffix("/") + "/api/sso/accounts?client_id=" + encodeURIComponent(aud)
-      dom.fetch(url, i).toFuture.flatMap(r => r.text().toFuture.map(t => if (r.ok) Some(t) else None))
-        .foreach(_.flatMap(t => io.circe.parser.decode[SsoAccounts](t).toOption).foreach { r =>
-          accounts := r.accounts
-          r.active.filter(_ != sub).foreach(follow)
-        })
+      fetchAccounts(iss, aud) { r =>
+        accounts := r.accounts
+        r.active.filter(_ != sub).foreach(follow)
+      }
     }
+  }
+
+  /**
+   * ログインしていない（ゲストでも開ける画面の）とき: sruru でこのサービスを使えるアカウントを使用中なら、そのアカウントで入る.
+   * sruru のポータルから開いたときに、ログインの操作をしなくても入れるようにする. sruru にログインしていなければ何もしない（ゲストのまま）.
+   * iss・aud は IdP の issuer と、このサービスの client_id.
+   */
+  def signInIfActive(iss: String, aud: String): Unit =
+    fetchAccounts(iss, aud)(_.active.foreach(follow))
+
+  private def fetchAccounts(iss: String, aud: String)(f: SsoAccounts => Unit): Unit = {
+    val i = new dom.RequestInit {}
+    i.method = dom.HttpMethod.GET
+    i.credentials = dom.RequestCredentials.include
+    val url = iss.stripSuffix("/") + "/api/sso/accounts?client_id=" + encodeURIComponent(aud)
+    dom.fetch(url, i).toFuture.flatMap(r => r.text().toFuture.map(t => if (r.ok) Some(t) else None))
+      .recover(_ => None)
+      .foreach(_.flatMap(t => io.circe.parser.decode[SsoAccounts](t).toOption).foreach(f))
   }
 
   /** sruru で使用中のアカウントで入り直す（同じアカウントへは 1 分に 1 回まで. 入れないときに繰り返さないため）. */
