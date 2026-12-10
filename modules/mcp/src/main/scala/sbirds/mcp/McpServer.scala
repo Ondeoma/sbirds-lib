@@ -35,6 +35,9 @@ import sbirds.shared.{AppError, ErrorCode, LibErrorCode}
  */
 object McpServer {
 
+  /** 本文の上限の既定（バイト）. */
+  val DefaultMaxBodyBytes: Long = 1024L * 1024
+
   /** 対応するプロトコルの版（新しい順）. クライアントが求めた版に対応していればそれを、なければ最新を返す. */
   val Versions: List[String] = List("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -44,7 +47,7 @@ object McpServer {
    * @param version         serverInfo の版.
    * @param maxBatch        まとめての呼び出しの上限（超えたら 400・-32600. 一部だけ処理することはしない）.
    * @param batchTooLarge   上限を超えたときの文.
-   * @param maxBodyBytes    本文の上限（None なら全体の BodyLimit に任せる）. 超えた本文は読めない本文と同じ 400・-32700.
+   * @param maxBodyBytes    本文の上限（既定は 1MB. None なら全体の BodyLimit に任せる）. 超えた本文は読めない本文と同じ 400・-32700.
    * @param readOnlyDenied  参照のみのキーで変更するツールを呼んだときの文（Host.denied の既定が使う）.
    * @param hideDenied      tools/list に、そのキーで使えないツールを載せない.
    * @param failure         ツールが例外で失敗したときに返す文（例外の中身は入れない）.
@@ -55,7 +58,7 @@ object McpServer {
                             version: String = "0.1.0",
                             maxBatch: Int = 20,
                             batchTooLarge: Int => String = n => s"一度に送れる要求は $n 件までです",
-                            maxBodyBytes: Option[Long] = None,
+                            maxBodyBytes: Option[Long] = Some(McpServer.DefaultMaxBodyBytes),
                             readOnlyDenied: String = "参照のみの API トークンでは変更できません",
                             hideDenied: Boolean = true,
                             failure: ErrorCode => String = c => s"内部エラー（${c.code}）",

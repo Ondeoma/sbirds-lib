@@ -150,7 +150,7 @@ class OAuthProviderSpec extends CatsEffectSuite {
 
   private final case class Session(user: UUID, name: String)
 
-  private final class Fixture(refreshing: Boolean = false) {
+  private final class Fixture(refreshing: Boolean = false, csrf: Option[sbirds.http.Csrf.Policy] = None) {
     val client = OAuthClient("skea", secret, "https://skea.example/cb", "skea<b>", List("read", "write"))
     val user = UUID.randomUUID()
     val codes = Ref.unsafe[IO, Map[String, (OAuthCode, Instant, Boolean)]](Map.empty)
@@ -158,7 +158,7 @@ class OAuthProviderSpec extends CatsEffectSuite {
     val revoked = Ref.unsafe[IO, List[String]](Nil)
 
     val host: OAuthProvider.Host[Session] = new OAuthProvider.Host[Session] {
-      val settings = OAuthProvider.Settings("svc", cookieSecure = true)
+      val settings = OAuthProvider.Settings("svc", cookieSecure = true, csrf = csrf)
       def client(id: String) = IO.pure(Option.when(id == "skea")(Fixture.this.client))
       // Cookie のセッションだけ（Bearer では通さない）
       def browserSession(req: Request[IO]) =
@@ -217,16 +217,48 @@ class OAuthProviderSpec extends CatsEffectSuite {
   private def query(loc: String): Map[String, String] = Uri.unsafeFromString(loc).query.params
 
   /** 許可の画面を開いて許可し、認可コードを得る. */
-  private def authorize(f: Fixture, decision: String = "allow"): IO[Response[IO]] =
+  private def authorize(f: Fixture,
+                        decision: String = "allow",
+                        headers: List[(String, String)] = Nil): IO[Response[IO]] =
     for {
       page <- f.app.run(Request[IO](Method.GET, authorizeUri()).addCookie(session))
-      csrf = page.cookies.find(_.name == "svc_oauth_csrf").get
+      csrf = page.cookies.find(_.name == "__Host-svc_oauth_csrf").get
       res <- f.app.run(
         Request[IO](Method.POST, uri"/oauth/authorize")
           .withEntity(UrlForm((authParams + ("csrf" -> csrf.content) + ("decision" -> decision)).toSeq*))
           .addCookie(session).addCookie(RequestCookie(csrf.name, csrf.content))
+          .putHeaders(headers.map(Header.ToRaw.keyValuesToRaw)*)
       )
     } yield res
+
+  test("authorize: 戻り（302）には常に no-store. 大きすぎる本文は読まずにエラーの画面") {
+    val f = new Fixture
+    for {
+      r <- authorize(f)
+      big <- f.app.run(
+        Request[IO](Method.POST, uri"/oauth/authorize").withEntity(UrlForm("x" ->
+          "a" * (OAuthProvider.MaxFormBytes.toInt + 1)))
+          .addCookie(session)
+      )
+      tok <- token(f, "grant_type" -> "x" * (OAuthProvider.MaxFormBytes.toInt + 1))()
+    } yield {
+      assertEquals(r.status, Status.Found)
+      assertEquals(header(r, "Cache-Control"), Some("no-store"))
+      assertEquals(big.status, Status.BadRequest)
+      assertEquals(tok.status, Status.BadRequest)
+    }
+  }
+
+  test("authorize: Settings.csrf を渡すと、別のサイトからの許可を断る") {
+    val f = new Fixture(csrf = Some(sbirds.http.Csrf.Policy("https://svc.example")))
+    for {
+      evil <- authorize(f, headers = List("Origin" -> "https://evil.example"))
+      own <- authorize(f, headers = List("Origin" -> "https://svc.example"))
+    } yield {
+      assertEquals(evil.status, Status.BadRequest)
+      assertEquals(own.status, Status.Found)
+    }
+  }
 
   private def token(f: Fixture, form: (String, String)*)(auth: Authorization = basic()): IO[Response[IO]] =
     f.app.run(Request[IO](Method.POST, uri"/oauth/token").withEntity(UrlForm(form*)).putHeaders(auth))
@@ -292,7 +324,7 @@ class OAuthProviderSpec extends CatsEffectSuite {
     for {
       page <- f.app.run(Request[IO](Method.GET, authorizeUri()).addCookie(session))
       html <- page.as[String](using implicitly, EntityDecoder.text[IO])
-      csrf = page.cookies.find(_.name == "svc_oauth_csrf").get
+      csrf = page.cookies.find(_.name == "__Host-svc_oauth_csrf").get
       bad <- f.app.run(
         Request[IO](Method.POST, uri"/oauth/authorize")
           .withEntity(UrlForm((authParams + ("csrf" -> "x") + ("decision" -> "allow")).toSeq*))
@@ -310,7 +342,7 @@ class OAuthProviderSpec extends CatsEffectSuite {
       assert(html.contains("<h1>skea&lt;b&gt;</h1><p>read,write</p>"))
       assert(html.contains("""<input type="hidden" name="state" value="st 1">"""))
       assert(html.contains(s"""<input type="hidden" name="csrf" value="${csrf.content}">"""))
-      assertEquals(csrf.path, Some("/oauth"))
+      assertEquals(csrf.path, Some("/"))
       assertEquals(csrf.sameSite, Some(SameSite.Strict))
       assert(csrf.httpOnly && csrf.secure)
       assertEquals(bad.status, Status.BadRequest)

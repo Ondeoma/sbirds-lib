@@ -5,59 +5,9 @@ import io.circe.Decoder
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
-import org.http4s.headers.{Authorization, Location}
 import sbirds.shared.{AppError, ErrorCode}
 
 import java.util.UUID
-
-/** Cookie の組み立て. */
-object Cookies {
-
-  /** HttpOnly の Cookie（https なら Secure. 既定は SameSite=Lax・path=/）. 消すときは value = ""・maxAge = 0. */
-  def httpOnly(name: String,
-               value: String,
-               maxAge: Long,
-               secure: Boolean,
-               path: String = "/",
-               sameSite: SameSite = SameSite.Lax): ResponseCookie =
-    ResponseCookie(
-      name,
-      value,
-      maxAge = Some(maxAge),
-      path = Some(path),
-      httpOnly = true,
-      secure = secure,
-      sameSite = Some(sameSite)
-    )
-
-  /** 要求の Cookie の値. */
-  def value(req: Request[IO], name: String): Option[String] = req.cookies.find(_.name == name).map(_.content)
-}
-
-/** 要求・応答の小さな部品（*Routes の外でも使えるもの）. */
-object HttpParts {
-
-  /** クエリのパラメータ（前後の空白を除き、空なら無いものとして扱う）. */
-  def param(req: Request[IO], k: String): Option[String] = req.params.get(k).map(_.trim).filter(_.nonEmpty)
-
-  /** `Authorization: Bearer <値>` の値（形の確認〈接頭辞など〉は各サービスで）. */
-  def bearer(req: Request[IO]): Option[String] =
-    req.headers.get[Authorization].collect { case Authorization(Credentials.Token(AuthScheme.Bearer, t)) => t }
-
-  /**
-   * 302 の応答. noStore なら Cache-Control: no-store を付ける.
-   * lenient なら、URL として読めない行き先を / にする（SafePath.of を通した % 入りのパスなど）. そうでなければ読めない行き先は例外.
-   */
-  def redirect(to: String,
-               cookie: Option[ResponseCookie] = None,
-               noStore: Boolean = false,
-               lenient: Boolean = false): Response[IO] = {
-    val uri = if lenient then Uri.fromString(to).getOrElse(Uri(path = Uri.Path.Root)) else Uri.unsafeFromString(to)
-    val r0 = Response[IO](Status.Found).putHeaders(Location(uri))
-    val r = if noStore then r0.putHeaders("Cache-Control" -> "no-store") else r0
-    cookie.fold(r)(r.addCookie)
-  }
-}
 
 /**
  * 各サービスの RouteSupport の共通部分（本文の読み取り・クエリ・パスの UUID・302）.
@@ -79,12 +29,15 @@ trait RouteHelpers extends Http4sDsl[IO] {
    */
   protected def bodyKeepsAppError: Boolean = true
 
-  /** 本文（JSON）を読む. 読めなければ bodyInvalid の応答（理由は 200 文字まで）. */
+  /**
+   * 本文（JSON）を読む. 読めなければ bodyInvalid の応答. 利用者には読めなかった項目の場所（.title など）だけを返し、
+   * パーサーの文言はログにだけ出す（cause）.
+   */
   protected def body[A: Decoder](req: Request[IO])(f: A => IO[Response[IO]]): IO[Response[IO]] =
     req.as[A].attempt.flatMap {
       case Left(e: AppError) if bodyKeepsAppError => Errors.respond(e)
       case Left(e) =>
-        Errors.respond(AppError(bodyInvalid, s"リクエストの内容が正しくありません: ${String.valueOf(e.getMessage).take(200)}"))
+        Errors.respond(AppError(bodyInvalid, Some(s"リクエストの内容が正しくありません: ${RouteHelpers.where(e)}"), Some(e)))
       case Right(b) => f(b)
     }
 
@@ -101,4 +54,13 @@ trait RouteHelpers extends Http4sDsl[IO] {
 
   protected def redirect(to: String, cookie: Option[ResponseCookie] = None): IO[Response[IO]] =
     IO.pure(HttpParts.redirect(to, cookie))
+}
+
+object RouteHelpers {
+
+  /** 本文の読み取りの失敗の場所（JSON の項目のパス. 分からなければ「形式」）. パーサーの文言は入れない. */
+  private[http] def where(e: Throwable): String =
+    Iterator.iterate(e)(_.getCause).takeWhile(_ != null).take(10).collectFirst {
+      case d: io.circe.DecodingFailure => d.pathToRootString.filter(_.nonEmpty).getOrElse("形式")
+    }.getOrElse("形式").take(200)
 }

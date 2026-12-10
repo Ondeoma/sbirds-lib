@@ -31,7 +31,7 @@ class Env(read: String => Option[String]) {
 
   /**
    * 待ち受けるアドレス（BIND_HOST）. 無ければ、開発用のログインのときは 127.0.0.1（外から届かないように）、それ以外は 0.0.0.0.
-   * 前からある別の名前（skiwi・skereru の HTTP_BIND など）は legacy に並べると、BIND_HOST が無いときに順に読む.
+   * 別の名前（HTTP_BIND など）も読むときは legacy に並べると、BIND_HOST が無いときに順に読む.
    * IP アドレスかホスト名でなければ Left.
    */
   def bindHost(devLogin: Boolean, legacy: String*): Either[String, Host] = ("BIND_HOST" +: legacy).iterator.flatMap(n =>
@@ -78,5 +78,5 @@ object Env extends Env(sys.env.get) {
   /** 手元の URL か（ホストが localhost・127.0.0.1・[::1]・*.localhost）. */
   def localUrl(url: String): Boolean =
     scala.util.Try(java.net.URI.create(url.trim).getHost).toOption.flatMap(Option(_)).map(_.toLowerCase)
-      .exists(h => Set("localhost", "127.0.0.1", "[::1]").contains(h) || h.endsWith(".localhost"))
+      .exists(sbirds.shared.LocalHost.is)
 }

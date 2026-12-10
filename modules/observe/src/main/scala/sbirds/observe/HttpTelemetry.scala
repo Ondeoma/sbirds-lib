@@ -117,10 +117,15 @@ object HttpTelemetry {
     }
   }
 
-  /** 既定の利用者の IP: X-Forwarded-For の先頭（なければ接続元）. 信頼できるプロキシだけを使うサービスは、apply に別の関数を渡す. */
-  def defaultClientIp(req: Request[IO]): Option[String] =
-    req.headers.get(CIString("X-Forwarded-For")).map(_.head.value.split(',').head.trim).filter(_.nonEmpty)
-      .orElse(req.remote.map(_.host.toString))
+  /**
+   * 既定の利用者の IP: 接続元だけ（X-Forwarded-For は、だれでも好きな値を書けるので見ない）.
+   * リバースプロキシの後ろでは、apply に `trustedClientIp(信じるプロキシ)` を渡す（RateLimit.clientIp と同じ見方）.
+   */
+  def defaultClientIp(req: Request[IO]): Option[String] = ClientIp.peer(req)
+
+  /** 信じるプロキシ（TRUSTED_PROXIES）を経た X-Forwarded-For だけをたどる（ClientIp.of）. */
+  def trustedClientIp(trusted: List[com.comcast.ip4s.Cidr[com.comcast.ip4s.IpAddress]]): Request[IO] => Option[String] =
+    ClientIp.of(_, trusted)
 
   private def log(method: String,
                   path: String,

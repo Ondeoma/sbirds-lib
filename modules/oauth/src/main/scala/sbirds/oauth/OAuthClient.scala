@@ -31,10 +31,7 @@ object OAuthClient {
                          duplicateError: Option[String] = None)
 
   /** 手元のホストか（localhost・127.0.0.1・[::1]・*.localhost）. */
-  def isLoopbackHost(host: String): Boolean = {
-    val h = host.toLowerCase.stripPrefix("[").stripSuffix("]")
-    h == "localhost" || h == "127.0.0.1" || h == "::1" || h.endsWith(".localhost")
-  }
+  def isLoopbackHost(host: String): Boolean = sbirds.shared.LocalHost.is(host)
 
   /**
    * 登録してよい redirectUri か: https:// の URL か、手元のホストの http:// の URL.

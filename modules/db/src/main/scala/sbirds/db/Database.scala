@@ -69,14 +69,21 @@ object Database {
                        notReady: ErrorCode = LibErrorCode.DatabaseNotReady): IO[Int] = {
     def go(attempt: Int): IO[Int] =
       migrate(cfg).handleErrorWith { e =>
-        if !retryable(e) then sbirds.observe.Log.report(codeOf(e), e.getMessage, e) *> IO.raiseError(e)
+        if !retryable(e) then sbirds.observe.Log.report(codeOf(e), redact(e.getMessage), e) *> IO.raiseError(e)
         else if attempt >= attempts then IO.raiseError(e)
         else
-          sbirds.observe.Log.report(notReady, s"${String.valueOf(e.getMessage).take(200)}; retry $attempt/$attempts") *>
+          sbirds.observe.Log.report(notReady, s"${redact(e.getMessage).take(200)}; retry $attempt/$attempts") *>
             IO.sleep(every) *> go(attempt + 1)
       }
     go(1)
   }
+
+  private val JdbcUrl = "jdbc:[a-z0-9]+://[^\\s)'\"]*".r
+  private val DbUser = "(?i)for user '[^']*'".r
+
+  /** ログに出す文から、接続先（JDBC の URL）と DB のユーザー名を伏せる. */
+  def redact(msg: String | Null): String =
+    DbUser.replaceAllIn(JdbcUrl.replaceAllIn(String.valueOf(msg), "jdbc:***"), "for user '***'")
 
   /** 再試行して直るかもしれない失敗か（DB の状態と合わない・検証の失敗は直らない）. */
   def retryable(e: Throwable): Boolean =

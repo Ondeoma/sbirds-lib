@@ -38,10 +38,12 @@ class CsrfSpec extends CatsEffectSuite {
     ).foreach(o => assert(Csrf.foreign(post("Origin" -> o), strict), o))
   }
 
-  test("既定: Origin がなければ Referer を確かめる. どれもなければブラウザ以外として通す") {
+  test("既定: Origin がなければ Referer を確かめる. どれもなければ Cookie の無い要求だけ通す") {
     assert(Csrf.fromOwnScreen(post("Referer" -> "https://app.example.com/tasks/1"), strict))
     assert(Csrf.foreign(post("Referer" -> "https://evil.example/x"), strict))
     assert(Csrf.fromOwnScreen(post(), strict))
+    assert(Csrf.foreign(post().addCookie("sid", "v"), strict))
+    assert(Csrf.fromOwnScreen(post().addCookie("sid", "v"), strict.copy(allowHeaderless = true)))
   }
 
   test("既定: Sec-Fetch-Site が same-site・cross-site なら、Origin が合っていても断る") {
@@ -70,6 +72,8 @@ class CsrfSpec extends CatsEffectSuite {
     assert(Csrf.foreign(post("Origin" -> "http://localhost.evil.example:5173"), dev))
     assert(Csrf.foreign(post("Origin" -> "http://localhost:5173@evil.example"), dev))
     assert(Csrf.foreign(post("Origin" -> "null"), dev))
+    assert(Csrf.fromOwnScreen(post("Origin" -> "http://[::1]:5173"), dev))
+    assert(Csrf.fromOwnScreen(post("Origin" -> "http://app.localhost:5173"), dev))
   }
 
   test("hostFallback: Origin が Host ヘッダーと同じなら通す") {
@@ -77,6 +81,8 @@ class CsrfSpec extends CatsEffectSuite {
     assert(Csrf.fromOwnScreen(post("Origin" -> "https://alias.example.net", "Host" -> "alias.example.net"), p))
     assert(Csrf.foreign(post("Origin" -> "https://evil.example", "Host" -> "alias.example.net"), p))
     assert(Csrf.foreign(post("Origin" -> "https://alias.example.net", "Host" -> "alias.example.net"), strict))
+    // スキームは自分のオリジンと同じでなければ通さない
+    assert(Csrf.foreign(post("Origin" -> "http://alias.example.net", "Host" -> "alias.example.net"), p))
   }
 
   test("trustFetchSite: Sec-Fetch-Site が same-origin・none なら Origin を照合しない. なければ Origin を照合する") {
@@ -113,10 +119,13 @@ class CsrfSpec extends CatsEffectSuite {
       r5 <- app.run(evil.addCookie("sid", "v").withMethod(Method.GET))
       r6 <- app.run(post("Origin" -> "https://app.example.com").addCookie("sid", "v"))
       r7 <- app.run(evil.addCookie("sid", "v").withUri(uri"/hooks/in"))
+      // Bearer 以外の Authorization では確かめを飛ばさない（認証は Cookie に落ちるので）
+      r8 <- app.run(evil.addCookie("sid", "v").putHeaders(Authorization(BasicCredentials("u", "p"))))
     } yield {
       assertEquals(r1.status, Status.Forbidden)
       assert(b1.contains(LibErrorCode.CrossSite.code), b1)
       assertEquals(List(r2, r3, r4, r5, r6, r7).map(_.status), List.fill(6)(Status.Ok))
+      assertEquals(r8.status, Status.Forbidden)
     }
   }
 

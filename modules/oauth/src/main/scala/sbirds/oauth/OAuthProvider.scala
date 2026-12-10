@@ -9,6 +9,8 @@ import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.Http4sDsl
 import org.http4s.headers.{`Content-Type`, Authorization, Location}
 import sbirds.auth.Crypto
+import sbirds.http.{BodyLimit, Csrf}
+import sbirds.shared.{AppError, Html, LibErrorCode}
 
 import java.time.Instant
 import java.util.UUID
@@ -16,7 +18,8 @@ import java.util.UUID
 /**
  * OAuth 2.0 の提供側（認可コード + PKCE〈S256〉. RFC 6749・7636・7009）.
  *  - `GET /oauth/authorize`: 許可の画面（ログインしていなければ、ログインしてから戻る）
- *  - `POST /oauth/authorize`: 許可・拒否（CSRF は SameSite=Strict の Cookie と hidden の値の照合で防ぐ）
+ *  - `POST /oauth/authorize`: 許可・拒否（CSRF は SameSite=Strict の Cookie〈https では `__Host-` 付き〉と hidden の値の照合で防ぐ.
+ *    Settings.csrf を渡すと、Origin・Sec-Fetch-Site も確かめる）
  *  - `POST /oauth/token`: authorization_code（Host.refresh があれば refresh_token も）. クライアントの認証は Basic
  *  - `POST /oauth/revoke`: トークンの失効
  *
@@ -38,7 +41,9 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
     case req @ POST -> Root / "oauth" / "revoke" => postOauthRevoke(req)
   }
 
-  private val CsrfCookie = s"${st.service}_oauth_csrf"
+  // https では `__Host-` を付け、同じ登録ドメインの別のサブドメインから値を植えられないようにする（Path=/・Secure が要る）
+  private val CsrfCookie = if st.cookieSecure then s"__Host-${st.service}_oauth_csrf" else s"${st.service}_oauth_csrf"
+  private val CsrfPath = if st.cookieSecure then "/" else "/oauth"
 
   /** 確かめた認可の要求. */
   private final case class Valid(client: OAuthClient, state: Option[String], challenge: String, scopes: List[String])
@@ -54,7 +59,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
             val r = Response[IO](Status.Found).putHeaders(
               Location(Uri.unsafeFromString(s"${st.loginPath}?returnTo=${enc(req.uri.renderString)}"))
             )
-            IO.pure(if st.loginRedirectNoStore then r.putHeaders("Cache-Control" -> "no-store") else r)
+            IO.pure(r.putHeaders("Cache-Control" -> "no-store"))
           case Some(s) =>
             val csrf = Crypto.randomToken(24)
             val hidden = HiddenParams.flatMap(k =>
@@ -72,7 +77,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
             ).map(_.addCookie(ResponseCookie(
               CsrfCookie,
               csrf,
-              path = Some("/oauth"),
+              path = Some(CsrfPath),
               httpOnly = true,
               secure = st.cookieSecure,
               sameSite = Some(SameSite.Strict),
@@ -94,7 +99,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
             val c = v.client
             val csrfOk = req.cookies.find(_.name == CsrfCookie).exists(ck =>
               p("csrf").exists(x => Crypto.constantTimeEquals(ck.content, x))
-            )
+            ) && st.csrf.forall(Csrf.fromOwnScreen(req, _))
             host.decisionSession(req).flatMap {
               case Left(msg) => errorPage(msg)
               case Right(_) if !csrfOk => errorPage(st.csrfExpired)
@@ -107,7 +112,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
                 ) *> host.authorized(req, s, c, v.scopes) *>
                   back(c.redirectUri, "code" -> Some(code), "state" -> v.state)
               case Right(_) => back(c.redirectUri, "error" -> Some("access_denied"), "state" -> v.state)
-            }.map(_.removeCookie(ResponseCookie(CsrfCookie, "", path = Some("/oauth"))))
+            }.map(_.removeCookie(ResponseCookie(CsrfCookie, "", path = Some(CsrfPath), secure = st.cookieSecure)))
         }
     }
 
@@ -155,7 +160,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
       case None => invalidClient
       case Some(c) => form(req)(f =>
           f.get("token").filter(_.nonEmpty).traverse_(t => host.revoke(req, c, t)) *> Ok(Json.obj())
-            .map(r => if st.revokeNoStore then r.putHeaders("Cache-Control" -> "no-store") else r)
+            .map(_.putHeaders("Cache-Control" -> "no-store"))
         )
     }
 
@@ -167,7 +172,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
     val r = Response[IO](Status.Found).putHeaders(
       Location(Uri.unsafeFromString(uri + (if uri.contains("?") then "&" else "?") + q))
     )
-    IO.pure(if st.backNoStore then r.putHeaders("Cache-Control" -> "no-store") else r)
+    IO.pure(r.putHeaders("Cache-Control" -> "no-store"))
   }
 
   private def errorPage(msg: String): IO[Response[IO]] =
@@ -269,7 +274,8 @@ object OAuthProvider {
    * サービスごとの設定.
    *  - service: サービスの名前（CSRF の Cookie の名前 `<service>_oauth_csrf`・Basic の realm・画面の題とロゴ）
    *  - accent・extraCss: 既定の画面（page）の色と、足す CSS
-   *  - loginRedirectNoStore・backNoStore・revokeNoStore: その応答に Cache-Control: no-store を付けるか
+   *  - loginRedirectNoStore・backNoStore・revokeNoStore: 使わない（互換のために残している. その応答には常に Cache-Control: no-store を付ける）
+   *  - csrf: Some なら、許可・拒否の POST で Csrf.fromOwnScreen も確かめる（全体に Csrf.routes を掛けていないサービスは渡すとよい）
    *  - invalidScopeDescription: invalid_scope で戻すときの error_description
    *  - grantTypeMissing: grant_type が無いときの文言（省くと、使える grant_type の一覧の文言）
    *  - formValue: トークン・失効のフォームの値の扱い（None を返した項目は「無い」として扱う. 既定はそのまま）
@@ -289,7 +295,8 @@ object OAuthProvider {
                             formValue: String => Option[String] = Some(_),
                             unreadableForm: String = "送られた内容が読めません。連携元の画面からやり直してください",
                             loginExpired: String = "ログインが切れました。連携元の画面からやり直してください",
-                            csrfExpired: String = "画面の有効期限が切れました。連携元の画面からやり直してください")
+                            csrfExpired: String = "画面の有効期限が切れました。連携元の画面からやり直してください",
+                            csrf: Option[Csrf.Policy] = None)
 
   /** サービスが差し込むもの. S は画面のセッションの型（AuthSession・Principal など）. */
   trait Host[S] {
@@ -324,8 +331,8 @@ object OAuthProvider {
     def page(title: String, body: String, status: Status): IO[Response[IO]] =
       IO.pure(OAuthProvider.page(settings.service, title, body, status, settings.accent, settings.extraCss))
 
-    /** フォームを読む前の要求の加工（本文の上限を掛けるサービス用）. */
-    def limit(req: Request[IO]): Request[IO] = req
+    /** フォームを読む前の要求の加工. 既定は本文を MaxFormBytes（64KB）までにする（大きくしたいサービスは差し替える）. */
+    def limit(req: Request[IO]): Request[IO] = BodyLimit.request(req, MaxFormBytes)(AppError(LibErrorCode.TooLarge))
 
     /** 認可コードの保存先. */
     def codes: OAuthCodes
@@ -366,9 +373,11 @@ object OAuthProvider {
   def pkceMatches(challenge: String, verifier: String): Boolean =
     Crypto.constantTimeEquals(challenge, Crypto.pkceChallenge(verifier))
 
-  /** HTML に埋め込む文字のエスケープ. */
-  def escape(s: String): String =
-    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+  /** フォーム（許可・トークン・失効）の本文の上限の既定（バイト）. */
+  val MaxFormBytes: Long = 64L * 1024
+
+  /** HTML に埋め込む文字のエスケープ（Html.escape と同じ）. */
+  def escape(s: String): String = Html.escape(s)
 
   /**
    * 許可の画面の枠（sbirds 共通の見た目）. CSP の form-action は付けない（フォームの送信後のリダイレクトの連鎖にも効くため、

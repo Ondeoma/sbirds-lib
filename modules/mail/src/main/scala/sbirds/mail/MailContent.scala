@@ -68,16 +68,8 @@ $body
 object MailContent {
   def apply(blocks: MailBlock*): MailContent = MailContent(blocks.toList)
 
-  /** HTML に入れる値のエスケープ. */
-  def escape(s: String): String =
-    s.flatMap {
-      case '&' => "&amp;"
-      case '<' => "&lt;"
-      case '>' => "&gt;"
-      case '"' => "&quot;"
-      case '\'' => "&#39;"
-      case c => c.toString
-    }
+  /** HTML に入れる値のエスケープ（Html.escape と同じ）. */
+  def escape(s: String): String = sbirds.shared.Html.escape(s)
 
   private def lines(s: String): String = s.split("\n", -1).map(escape).mkString("<br>")
 

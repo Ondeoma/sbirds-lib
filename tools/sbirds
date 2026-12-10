@@ -87,10 +87,10 @@ case "$cmd" in
   status)
     printf '%-12s %-18s %-8s %-8s %s\n' リポジトリ ブランチ 未プッシュ 未取得 未コミット
     for r in $(repos); do
-      g="git -C $ROOT/$r"
-      b=$($g rev-parse --abbrev-ref HEAD)
-      ab=$($g rev-list --left-right --count '@{u}...HEAD' 2>/dev/null || echo "- -")
-      n=$($g status --porcelain | wc -l | tr -d ' ')
+      g() { git -C "$ROOT/$r" "$@"; }
+      b=$(g rev-parse --abbrev-ref HEAD)
+      ab=$(g rev-list --left-right --count '@{u}...HEAD' 2>/dev/null || echo "- -")
+      n=$(g status --porcelain | wc -l | tr -d ' ')
       printf '%-12s %-18s %-8s %-8s %s\n' "$r" "$b" "${ab#*[[:space:]]}" "${ab%%[[:space:]]*}" "$n"
     done
     wt=$(for r in $(repos); do git -C "$ROOT/$r" worktree list --porcelain | awk -v r="$r" 'NR>1 && /^worktree /{print r": "$2}'; done)
@@ -107,9 +107,10 @@ case "$cmd" in
   fmt-check) f() { sbt -batch -no-colors scalafmtCheckAll scalafmtSbtCheck 2>&1 | grep -E '\[(warn|error)\]' | head -20; [ "${PIPESTATUS[0]}" -eq 0 ]; }; run_all f $(repos) ;;
   test)
     f() {
-      local log=/tmp/sbirds-test-$1.log
+      local log="$LOGDIR/test-$1.log"
       if sbt -batch -no-colors test > "$log" 2>&1; then grep -E 'Passed: Total|Tests: succeeded' "$log" | tail -3; else grep -E '\[error\]|==> X' "$log" | head -20; echo "ログ: $log"; return 1; fi
     }
+    LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/sbirds-test.XXXXXX")
     run_all f $(repos) ;;
   sync-scripts)
     for r in $(services); do
@@ -132,9 +133,12 @@ case "$cmd" in
     for r in $(services); do printf '%-12s %s\n' "$r" "$(grep -o 'sbirds-lib.git#[^"]*' "$ROOT/$r/build.sbt" | head -1 | cut -d'#' -f2)"; done ;;
   lib-bump)
     tag=${1:?タグを指定してください（例: v0.2.0）}
+    [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "タグに使えない文字があります: $tag"; exit 2; }
     git -C "$LIB" rev-parse -q --verify "refs/tags/$tag" >/dev/null || echo "注意: sbirds-lib に $tag のタグが手元にありません（プッシュ済みか確かめてください）"
     for r in $(services); do
-      sed -i '' -E "s#(sbirds-lib\.git\#)[^\"]+#\1$tag#" "$ROOT/$r/build.sbt"
+      # sed -i は BSD と GNU で書き方が違うので、書き出してから置き換える
+      f="$ROOT/$r/build.sbt"
+      sed -E "s#(sbirds-lib\.git\#)[^\"]+#\1$tag#" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
       printf '%-12s %s\n' "$r" "$(grep -o 'sbirds-lib.git#[^"]*' "$ROOT/$r/build.sbt" | head -1)"
     done ;;
   ports)

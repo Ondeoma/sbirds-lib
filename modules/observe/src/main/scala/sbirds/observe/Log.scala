@@ -25,11 +25,14 @@ object Log {
 
   /** report の同期版（スレッドで動く処理・ログの関数 `String => Unit` を受け取るところ向け）. */
   def reportNow(code: sbirds.shared.ErrorCode, detail: String = "", cause: Throwable | Null = null): Unit = {
-    val line = s"[${code.code}] ${code.status} ${code.message}" + (if (detail.isEmpty) "" else s": $detail")
+    val line = s"[${code.code}] ${code.status} ${code.message}" + (if (detail.isEmpty) "" else s": ${oneLine(detail)}")
     if (code.status >= 500) logger.error(line, cause)
     else if (code.status == 401) logger.info(line)
     else logger.warn(line)
   }
+
+  /** 改行などの制御文字を空白にする（詳細に混ざった改行で、偽のログの行を作らせない）. */
+  def oneLine(s: String): String = s.map(c => if c.isControl then ' ' else c)
 
   /** 文言から水準を決める: WARNING で始まれば warn、failed・error・exception を含めば error、ほかは info. */
   def println(msg: Any): IO[Unit] = IO(line(msg))

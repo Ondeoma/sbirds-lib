@@ -120,6 +120,7 @@ lazy val web = (project in file("modules/web"))
 // メールの送信（SMTP）
 lazy val mail = (project in file("modules/mail"))
   .settings(name := "sbirds-mail")
+  .dependsOn(shared.jvm)
   .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(
@@ -215,7 +216,7 @@ lazy val mcp = (project in file("modules/mcp"))
 // 開発用の OIDC プロバイダ
 lazy val devidp = (project in file("modules/devidp"))
   .settings(name := "sbirds-devidp")
-  .dependsOn(auth)
+  .dependsOn(shared.jvm, auth)
   .settings(
     libraryDependencies ++= Seq(
       "org.http4s" %% "http4s-dsl" % http4sV,

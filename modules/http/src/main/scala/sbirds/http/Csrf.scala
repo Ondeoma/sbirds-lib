@@ -3,9 +3,8 @@ package sbirds.http
 import cats.data.{Kleisli, OptionT}
 import cats.effect.IO
 import org.http4s.*
-import org.http4s.headers.Authorization
 import org.typelevel.ci.CIString
-import sbirds.shared.{AppError, ErrorCode, LibErrorCode}
+import sbirds.shared.{AppError, ErrorCode, LibErrorCode, LocalHost}
 
 /**
  * CSRF の確認（Cookie のセッションで状態を変える要求が、自分の画面から送られたものか）.
@@ -18,7 +17,7 @@ import sbirds.shared.{AppError, ErrorCode, LibErrorCode}
  * 「どの要求を確かめるか」（Cookie のセッションのときだけ・Bearer でないときはいつも、など）は認証の作りで決まるので、各サービスが決める.
  * {{{
  * private val csrf = Csrf.Policy(cfg.publicUrl, devLocalhost = cfg.devLogin)
- * // 全体に掛ける（Authorization がなく、セッションの Cookie がある更新系だけを確かめる）
+ * // 全体に掛ける（Bearer の Authorization がなく、セッションの Cookie がある更新系だけを確かめる）
  * Csrf.routes(csrf, Csrf.cookieAuth(cfg.cookieName), ErrorCode.CrossSiteRequest)(routes)
  * // 認証の中で確かめる
  * if s.isSession && Csrf.foreign(req, csrf) then err(ErrorCode.CrossSiteRequest) else f(s)
@@ -31,21 +30,24 @@ object Csrf {
   val SafeWithOptions: Set[Method] = Safe + Method.OPTIONS
 
   /**
-   * 確かめ方. 既定（`Policy(publicUrl)`）がいちばん厳しく、ほかの引数は今の挙動を保つための差.
+   * 確かめ方. 既定（`Policy(publicUrl)`）がいちばん厳しく、ほかの引数は確かめ方を緩める向きの切り替え.
    *
    * @param origin         自分のオリジン（PUBLIC_URL. パスが付いていてもよい）. None ならオリジンは照合しない（専用のヘッダーだけのサービス）.
    * @param header         画面が付ける専用のヘッダーの名前（X-Skaka など）. Some なら、そのヘッダーがない要求を断る.
    * @param devLocalhost   開発中（DEV_LOGIN）だけ true: http://localhost・http://127.0.0.1（ポートは何でも）の Origin・Referer も自分の画面として扱う.
-   * @param hostFallback   Origin が要求の Host ヘッダーと同じホスト・ポートなら自分の画面として扱う（PUBLIC_URL と違う名前で開かれる構成. skiwi）.
-   * @param trustFetchSite Sec-Fetch-Site が same-origin・none なら、Origin・Referer を照合しない（skawau）.
+   * @param hostFallback   Origin が「自分のオリジンと同じスキーム + 要求の Host ヘッダー」なら自分の画面として扱う（PUBLIC_URL と違う名前で開かれる構成）.
+   * @param trustFetchSite Sec-Fetch-Site が same-origin・none なら、Origin・Referer を照合しない.
    * @param safeMethods    確かめないメソッド.
+   * @param allowHeaderless Cookie の付いた要求に Origin・Referer・Sec-Fetch-Site が1つも無くても通す（既定は断る.
+   *                       Cookie の無い要求〈curl などブラウザ以外〉は、この設定によらず通す）.
    */
   final case class Policy(origin: Option[String],
                           header: Option[String] = None,
                           devLocalhost: Boolean = false,
                           hostFallback: Boolean = false,
                           trustFetchSite: Boolean = false,
-                          safeMethods: Set[Method] = Safe) {
+                          safeMethods: Set[Method] = Safe,
+                          allowHeaderless: Boolean = false) {
     private[http] val own: Option[String] = origin.map(u => originOf(u).getOrElse(u.trim.toLowerCase))
     private[http] val headerName: Option[CIString] = header.map(CIString(_))
     def withHeader(name: String): Policy = copy(header = Some(name))
@@ -72,12 +74,9 @@ object Csrf {
       } yield s"${s.value.toString.toLowerCase}://${a.host.renderString.toLowerCase}${a.port.fold("")(":" + _)}"
     )
 
-  private val Local = Set("localhost", "127.0.0.1")
-
   private def isDevLocal(url: String): Boolean =
     Uri.fromString(url.trim).toOption.exists(u =>
-      u.scheme.exists(_.value.toString.equalsIgnoreCase("http")) &&
-        u.host.exists(h => Local.contains(h.value.toLowerCase))
+      u.scheme.exists(_.value.toString.equalsIgnoreCase("http")) && u.host.exists(h => LocalHost.is(h.value))
     )
 
   private def header(req: Request[IO], name: String): Option[String] =
@@ -92,7 +91,7 @@ object Csrf {
    *  - オリジンを照合するなら:
    *    - Sec-Fetch-Site があれば same-origin か none であること（same-site・cross-site は断る）.
    *    - Origin があれば自分のオリジンであること（"null" は別のサイトとして扱う）. なければ Referer を同じように確かめる.
-   *    - どれもなければ、ブラウザ以外（curl など）とみなして通す.
+   *    - どれもなければ、Cookie の無い要求はブラウザ以外（curl など）とみなして通し、Cookie のある要求は断る（allowHeaderless なら通す）.
    */
   def fromOwnScreen(req: Request[IO], policy: Policy): Boolean =
     policy.headerName.forall(h => req.headers.get(h).isDefined) && policy.own.forall(sameOrigin(req, policy, _))
@@ -102,25 +101,30 @@ object Csrf {
       originOf(value).contains(own) ||
         (policy.devLocalhost && isDevLocal(value)) ||
         (policy.hostFallback && header(req, "Host").exists(h =>
-          originOf(value).exists(_.endsWith("://" + h.toLowerCase))
+          originOf(value).contains(own.takeWhile(_ != ':') + "://" + h.toLowerCase)
         ))
     val site = header(req, "Sec-Fetch-Site").map(_.toLowerCase)
     val siteOk = site.forall(v => v == "same-origin" || v == "none")
     if !siteOk then false
     else if policy.trustFetchSite && site.isDefined then true
     else
-      header(req, "Origin") match {
-        case Some(o) => mine(o)
-        case None => header(req, "Referer").forall(mine)
+      (header(req, "Origin"), header(req, "Referer")) match {
+        case (Some(o), _) => mine(o)
+        case (None, Some(r)) => mine(r)
+        case (None, None) =>
+          site.isDefined || policy.allowHeaderless || req.headers.get(CIString("Cookie")).isEmpty
       }
   }
 
   /** 断るべき要求か（状態を変えるメソッドで、自分の画面からではない）. */
   def foreign(req: Request[IO], policy: Policy): Boolean = !safe(req, policy) && !fromOwnScreen(req, policy)
 
-  /** Authorization ヘッダーがなく、セッションの Cookie がある要求か（routes の applies に渡す）. */
+  /**
+   * Authorization: Bearer がなく、セッションの Cookie がある要求か（routes の applies に渡す）.
+   * Bearer 以外の Authorization（Basic など）は、認証が Cookie に落ちるので確かめる側に入れる.
+   */
   def cookieAuth(cookieName: String)(req: Request[IO]): Boolean =
-    req.headers.get[Authorization].isEmpty && req.cookies.exists(_.name == cookieName)
+    HttpParts.bearer(req).isEmpty && req.cookies.exists(_.name == cookieName)
 
   /** Authorization: Bearer でない要求すべて（ログインしていない要求も確かめるサービス）. */
   def notBearer(req: Request[IO]): Boolean = HttpParts.bearer(req).isEmpty

@@ -90,6 +90,9 @@ class OidcSpec extends munit.FunSuite {
     val hs = jwt("HS256", "", claims())(in => Crypto.hmacSha256(cfg.clientSecret, in))
     assertEquals(Jws.verify(hs, Nil, cfg.clientSecret), Right(()))
     assert(Jws.verify(hs, Nil, "another-secret").isLeft)
+    // IdP が RS256 だけを使うと言っていれば、クライアントの秘密での HS256 は受け付けない
+    assert(Jws.verify(hs, Nil, cfg.clientSecret, Set("RS256")).isLeft)
+    assertEquals(Jws.verify(hs, Nil, cfg.clientSecret, Set("RS256", "HS256")), Right(()))
   }
 
   test("ID トークンの iss・aud・azp・exp・nonce を確かめる") {

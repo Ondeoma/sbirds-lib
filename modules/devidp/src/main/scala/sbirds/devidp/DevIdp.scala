@@ -81,9 +81,7 @@ final class DevIdp(issuer: String, clientId: String, clientSecret: String, codes
     )(using EntityEncoder.stringEncoder)
       .withContentType(`Content-Type`(MediaType.text.html, Charset.`UTF-8`)))
 
-  private def esc(s: String): String = s.flatMap {
-    case '<' => "&lt;"; case '>' => "&gt;"; case '&' => "&amp;"; case '"' => "&quot;"; case c => c.toString
-  }
+  private def esc(s: String): String = sbirds.shared.Html.escape(s)
 
   private def bad(msg: String): IO[Response[IO]] =
     BadRequest(Json.obj("error" -> "invalid_request".asJson, "error_description" -> msg.asJson))
@@ -94,7 +92,7 @@ final class DevIdp(issuer: String, clientId: String, clientSecret: String, codes
   /** 手元の URL か（ホストを完全一致で比べる. `localhost.example.com` のような名前を通さない）. */
   private def local(url: String): Boolean =
     scala.util.Try(java.net.URI.create(url)).toOption.exists(u =>
-      u.getScheme == "http" && (u.getHost == "localhost" || u.getHost == "127.0.0.1")
+      u.getScheme == "http" && Option(u.getHost).exists(sbirds.shared.LocalHost.is)
     )
 
   private def checkClient(id: Option[String], redirect: Option[String]): Either[String, (String, String)] =

@@ -31,7 +31,8 @@ object JdkWebSocket {
       http <- Resource.eval(
         IO(HttpClient.newBuilder().connectTimeout(java.time.Duration.ofMillis(connectTimeout.toMillis)).build())
       )
-      disp <- Dispatcher.parallel[IO](await = false)
+      // 受け取った順にキューへ積む（並行の Dispatcher では順序が入れ替わり、Close の後のデータが捨てられ得る）
+      disp <- Dispatcher.sequential[IO](await = false)
     } yield WSClient[IO](respondToPings = false)(req => connect(http, disp, req)) // ping には JDK が自動で応える
 
   private def connect(http: HttpClient, disp: Dispatcher[IO], req: WSRequest): Resource[IO, WSConnection[IO]] =

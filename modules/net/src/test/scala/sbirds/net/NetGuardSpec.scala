@@ -71,6 +71,25 @@ class NetGuardSpec extends CatsEffectSuite {
     assertEquals(kind("2002:a00:1::1"), Kind.Private)
     assertEquals(kind("2002:a9fe:a9fe::1"), Kind.Local)
     assertEquals(kind("2002:5db8:d822::1"), Kind.Local)
+    // SIIT の ::ffff:0:a.b.c.d も中の IPv4 で確かめる
+    assertEquals(kind("::ffff:0:a00:1"), Kind.Private)
+    assertEquals(kind("::ffff:0:7f00:1"), Kind.Local)
+  }
+
+  test("IPv6 は 2000::/3 だけを外のアドレスとし、未割り当て・文書用の範囲は通さない") {
+    assertEquals(kind("2606:4700::1111"), Kind.Public)
+    assertEquals(kind("4000::1"), Kind.Local)
+    assertEquals(kind("1234::1"), Kind.Local)
+    assertEquals(kind("2001:db8::1"), Kind.Local)
+  }
+
+  test("Policy.of(true) は社内だけ許し、loopback・メタデータは許さない") {
+    def ok(s: String, p: Policy) = NetGuard.allowed(InetAddress.getByName(s), p)
+    val p = Policy.of(true)
+    assertEquals(p.allow, Allow.Private)
+    assert(ok("10.0.0.5", p) && ok("8.8.8.8", p))
+    assert(!ok("127.0.0.1", p) && !ok("169.254.169.254", p) && !ok("::1", p))
+    assertEquals(Policy.of(false), Policy.publicOnly)
   }
 
   test("Allow.Private は社内だけ許し、loopback・メタデータは許さない") {

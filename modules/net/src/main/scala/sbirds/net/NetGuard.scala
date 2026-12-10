@@ -64,8 +64,13 @@ object NetGuard {
 
     private val hostRe = "[a-z0-9_]([a-z0-9._-]{0,251}[a-z0-9])?".r
 
-    /** 「内部のアドレスも許す」設定が true ならどこでも、false なら外だけ. */
-    def of(allowPrivate: Boolean): Policy = if allowPrivate then allowAll else publicOnly
+    val privateNet: Policy = Policy(Allow.Private)
+
+    /**
+     * 「内部のアドレスも許す」設定が true なら社内のネットワーク（Allow.Private）まで、false なら外だけ.
+     * true でも loopback・link-local（クラウドのメタデータ）などは断る. 手元の相手が要るときは allowList で名指しする.
+     */
+    def of(allowPrivate: Boolean): Policy = if allowPrivate then privateNet else publicOnly
   }
 
   /** 断った理由（文言は各サービスで作ってよい. message は既定の文言）. */

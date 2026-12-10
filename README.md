@@ -10,11 +10,38 @@ sbirds シリーズ（skea・stui・sruru など）で共通に使う部品で�
 lazy val sbirdsLib = sys.env
   .get("SBIRDS_LIB")
   .map(p => file(p).getCanonicalFile.toURI)
-  .getOrElse(uri("https://github.com/Ondeoma/sbirds-lib.git#v0.1.0"))
+  .getOrElse(uri("https://github.com/Ondeoma/sbirds-lib.git#vX.Y.Z"))   // 使うタグ（`tools/sbirds lib-bump <タグ>` で全サービスを上げる）
 lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 ```
 
 手元の sbirds-lib を変えながら試すときは、`SBIRDS_LIB=../sbirds-lib sbt …` のように手元のディレクトリを指します。
+
+## 変更点
+
+参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
+
+### 次の版（v0.5.17 の次）
+
+- `NetGuard.Policy.of(true)` は「どこでも」ではなく `Allow.Private`（社内のネットワークは許し、loopback・link-local〈クラウドのメタデータ〉は断る）。
+  手元（localhost）の相手へ送る試験・開発は、`Policy.allowList(List("127.0.0.1"), Allow.Private)` のように名指しするか、`Policy.allowAll` を明示する。
+- `NetAddress`: IPv6 は `2000::/3` だけを外のアドレスにした（未割り当て・文書用の `2001:db8::/32` は Local）。SIIT の `::ffff:0:a.b.c.d` も中の IPv4 で判定する。
+- `Csrf`: `cookieAuth` は Bearer 以外の Authorization（Basic など）でも確かめる。Origin・Referer・Sec-Fetch-Site が 1 つも無い要求は、
+  Cookie が付いていれば断る（`Policy.allowHeaderless = true` で前の挙動）。`hostFallback` はスキームも比べる。`devLocalhost` は `[::1]`・`*.localhost` も通す。
+- `OAuthProvider`: https では CSRF の Cookie を `__Host-<service>_oauth_csrf`（Path=/）にした（http の開発では前の名前）。
+  ログインへの 302・redirect_uri への 302・失効の応答に、常に `Cache-Control: no-store` を付ける（`loginRedirectNoStore`・`backNoStore`・`revokeNoStore` は使わない。互換のために残している）。
+  `Host.limit` の既定は本文を 64KB まで（`OAuthProvider.MaxFormBytes`）。`Settings.csrf` に `Csrf.Policy` を渡すと、許可・拒否の POST でオリジンも確かめる。
+- `McpServer.Settings.maxBodyBytes` の既定は 1MB（`McpServer.DefaultMaxBodyBytes`。None で前の挙動）。
+- `PushStore` の既定は `keepOwner = true`・`maxPerUser = Some(20)`（前の挙動は `new PushStore(xa, keepOwner = false, maxPerUser = None)`）。
+  `PushService.send` は 1 人の端末へ 4 台ずつ並行して送る。失敗は `SBL-9301`・`SBL-9302` でログに出る。
+- `HttpTelemetry` の利用者の IP（`client.address`）の既定は接続元だけ。プロキシの後ろでは `HttpTelemetry(app, traced, HttpTelemetry.trustedClientIp(proxies))`
+  のように、`RateLimit` と同じ信じるプロキシの一覧を渡す（見方は `sbirds.observe.ClientIp` に 1 つにした）。
+- `RouteHelpers.body`: 読めない本文の応答には項目の場所（`.title` など）だけを入れ、パーサーの文言はログにだけ出す。
+- `Log.report`: 詳細の改行などの制御文字を空白にする。`Database.migrateWithRetry` のログは JDBC の URL と DB のユーザー名を伏せる。
+- `Jws.verify` に `allowed`（受け付ける alg）を足し、`OidcClient` は IdP の `id_token_signing_alg_values_supported` で絞る。
+- `JdkWebSocket` は受け取った順にフレームを積む（並行の Dispatcher で順序が入れ替わり得た）。
+- `SecretBox.checkSecret`（32 文字以上か）を足した。各サービスの設定の読み取りで APP_SECRET に使う。
+- ファイルを分けた（パッケージ・名前は同じ）: `Oidc.scala` → `OidcTypes`・`IdToken`・`Jws`・`OidcClient`、`Crypto.scala` → `Crypto`・`ApiKeys`・`SecretBox`、
+  `Push.scala` → `PushStore`・`PushMessage`・`PushService`。HTML のエスケープは `sbirds.shared.Html`、手元のホストの判定は `sbirds.shared.LocalHost` に 1 つにした。
 
 ## モジュール
 
@@ -47,7 +74,7 @@ lazy val libNet = ProjectRef(sbirdsLib, "net")
 
 ### DB（`sbirds.db`）
 
-各サービスの `modules/db` にあった `Database.scala`・`JobLock.scala`・`Sql.scala`・`TxStore.scala` の代わりです。使う側は `import sbirds.db.*` を足します。
+接続のプール・マイグレーション（`Database`）・リース（`JobLock`）・SQL の部品（`Sql`）・トランザクションの共通部分（`TxStore`）です。使う側は `import sbirds.db.*` を足します。
 `job_lock` の表のマイグレーションは各サービスに置きます。サービス固有の SQL の部品（`AliveWindow` など）と JSON の列の型（`Codecs`）は各サービスに残します。
 
 ```scala
@@ -93,7 +120,7 @@ counter.count(key)                              // 数えずに読む
 
 #### マイグレーションの再試行（`Database.migrateWithRetry`）
 
-各サービスの Main は、起動の最初にこれを呼びます（各サービスにあった独自の `migrateWithRetry` の代わり）。
+各サービスの Main は、起動の最初にこれを呼びます。
 
 ```scala
 n <- Database.migrateWithRetry(cfg.db, notReady = ErrorCode.DatabaseNotReady)   // サービスのコードでログに出す
@@ -124,7 +151,7 @@ final class PushRoutes(store: PushStore, push: PushService, protected val sessio
 }
 ```
 
-「別のユーザーの端末を上書きしない」（`keepOwner`）と「古いものから消す」（`maxPerUser`）は `PushStore` の引数です。
+「別のユーザーの端末を上書きしない」（`keepOwner`。既定 true）と「古いものから消す」（`maxPerUser`。既定 20 台）は `PushStore` の引数です。
 2 つ目の引数は、lib の `PushService` か、VAPID の公開鍵の文字列です（自前の送信の仕組みを持つ skorimako は `push.publicKey` を渡す）。
 
 ### 観測のリソース（版・環境。`sbirds.observe.Telemetry`）
@@ -167,14 +194,14 @@ s3.deletePrefix(prefix)                                      // 接頭辞のも�
 
 ### 環境変数（`sbirds.http.Env`）
 
-`Config.scala` の `opt`・`int`・`enabled`・`required` の定義を消して、`import sbirds.http.Env.*` に置き換えます（ほかに `long`・`disabled`・`bool(name, default)`・`list`）。
+`Config.scala` で `import sbirds.http.Env.*` して、`opt`・`int`・`enabled`・`required`・`long`・`disabled`・`bool(name, default)`・`list` で読みます。
 `list` はカンマと空白のどちらでも区切ります。
 
 待ち受けるアドレスは `bindHost(devLogin)` で読みます（`Either[String, Host]`。Config の for の中で `bind <- bindHost(devLogin)`）。
 
 - `BIND_HOST` があればその値（IP アドレスかホスト名。それ以外は Left）。
 - 無ければ、開発用のログインのときは `127.0.0.1`（外から届かないように）、それ以外は `0.0.0.0`（`Env.Loopback`・`Env.AnyHost`）。
-- 前からある別の名前は後ろに並べると、`BIND_HOST` が無いときに順に読みます（skiwi・skereru は `bindHost(devLogin, "HTTP_BIND")`）。
+- 別の名前も読むときは後ろに並べると、`BIND_HOST` が無いときに順に読みます（`bindHost(devLogin, "HTTP_BIND")`）。
 
 ### 画面の配信とヘルスチェック（`Spa`・`Health`）
 
@@ -263,7 +290,7 @@ import sbirds.net.NetGuard
 import sbirds.net.NetGuard.{Allow, Policy, Rejected}
 
 NetGuard.check(url, Policy.publicOnly)                         // IO[Either[Rejected, Unit]]（文言は r.message か自分で）
-NetGuard.isAllowed(url, Policy.of(cfg.webhookAllowPrivate))    // IO[Boolean]. true ならどこでも許す
+NetGuard.isAllowed(url, Policy.of(cfg.webhookAllowPrivate))    // IO[Boolean]. true なら社内まで（Allow.Private. loopback・メタデータは断る）
 Policy(Allow.Private, hosts = Set("git.example.internal"))     // 社内は許すが loopback・メタデータは許さない（skea）
 Policy.allowList(Env.list("PROBE_ALLOW_INTERNAL"))             // Either[String, Policy]. 内部のうち、書いたホスト名・IP・CIDR だけ許す（skotare）
 NetGuard.client(Policy.of(cfg.webhookAllowPrivate))            // Resource[IO, Client[IO]]. 確かめた IP にそのままつなぐ. リダイレクトは追わない
@@ -275,21 +302,22 @@ NetAddress.isInternal(ip)                                      // 判定表だ�
 ### CSRF の確認（`sbirds.http.Csrf`）
 
 Cookie のセッションで状態を変える要求が、自分の画面から送られたものかを確かめます。確かめ方は `Csrf.Policy` で選びます。
-既定（`Policy(publicUrl)`）がいちばん厳しく、ほかの引数は各サービスの今の挙動を保つための差です。
+既定（`Policy(publicUrl)`）がいちばん厳しく、ほかの引数は確かめ方を緩める向きの切り替えです。
 
 | 引数 | 既定 | 意味 |
 |---|---|---|
-| `origin` | （必須。`headerOnly` では None） | 自分のオリジン（PUBLIC_URL）。Sec-Fetch-Site が same-site・cross-site なら断る。Origin（なければ Referer）が自分のオリジンでなければ断る（`null` も断る）。どれもなければブラウザ以外として通す |
+| `origin` | （必須。`headerOnly` では None） | 自分のオリジン（PUBLIC_URL）。Sec-Fetch-Site が same-site・cross-site なら断る。Origin（なければ Referer）が自分のオリジンでなければ断る（`null` も断る）。どれもなければ、Cookie の無い要求だけ（ブラウザ以外として）通す |
 | `header` | None | 画面が付ける専用のヘッダー（`X-Skaka` など）。Some なら、それがない要求を断る |
-| `devLocalhost` | false | 開発中（DEV_LOGIN）だけ true: `http://localhost`・`http://127.0.0.1`（ポートは何でも）も自分の画面として扱う |
-| `hostFallback` | false | Origin が要求の Host ヘッダーと同じなら通す（skiwi） |
-| `trustFetchSite` | false | Sec-Fetch-Site が same-origin・none なら Origin・Referer を照合しない（skawau） |
+| `devLocalhost` | false | 開発中（DEV_LOGIN）だけ true: http の手元のホスト（localhost・127.0.0.1・[::1]・*.localhost。ポートは何でも）も自分の画面として扱う |
+| `hostFallback` | false | Origin が「自分のオリジンと同じスキーム + 要求の Host ヘッダー」なら通す |
+| `trustFetchSite` | false | Sec-Fetch-Site が same-origin・none なら Origin・Referer を照合しない |
+| `allowHeaderless` | false | Cookie の付いた要求に Origin・Referer・Sec-Fetch-Site が 1 つも無くても通す |
 | `safeMethods` | `Csrf.Safe`（GET・HEAD） | 確かめないメソッド。OPTIONS も確かめないサービスは `Csrf.SafeWithOptions` |
 
 「どの要求を確かめるか」（Cookie のセッションのときだけ・Bearer でなければいつも、など）は認証の作りで決まるので、各サービスが決めます。
 
 ```scala
-// オリジンの照合を全体に掛ける（Authorization がなく、セッションの Cookie がある更新系だけ. stui・skorimako）
+// オリジンの照合を全体に掛ける（Bearer の Authorization がなく、セッションの Cookie がある更新系だけ. stui・skorimako）
 val csrf = Csrf.Policy(cfg.publicUrl, devLocalhost = cfg.devLogin).copy(safeMethods = Csrf.SafeWithOptions)
 Csrf.routes(csrf, Csrf.cookieAuth(cfg.cookieName), ErrorCode.CrossSiteRequest, skip = req => isIngest(req))(routes)
 // 認証の中で確かめる（skea・skawau）
@@ -344,7 +372,7 @@ final class McpRoutes(api: HttpRoutes[IO], sessions: SessionAuth, publicUrl: Str
 }
 ```
 
-`Settings` で渡す差: `version`（serverInfo）、`maxBatch`・`batchTooLarge`（上限と文）、`maxBodyBytes`（/mcp だけの本文の上限）、
+`Settings` で渡す差: `version`（serverInfo）、`maxBatch`・`batchTooLarge`（上限と文）、`maxBodyBytes`（/mcp だけの本文の上限。既定 1MB）、
 `readOnlyDenied`（参照のみのキーのときの文）、`hideDenied`（tools/list に使えないツールを載せない。既定 true）、`failure`（例外のときに返す文）、
 `parallelReads`（変更するツールを含まないバッチを並行して処理する数）。
 `Host` で差し替えられるもの: `refuse(s)`（キーは有効だが MCP は使わせない。skorimako の取り込み専用のキー）、
@@ -391,7 +419,6 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 
 ### OAuth の提供側（`sbirds.oauth`）
 
-各サービスの `OAuthRoutes.scala`・`OAuthStore.scala`・`Config.scala` の `oauthClients`・`OAuthClient` の代わりです。
 `build.sbt` に `lazy val libOauth = ProjectRef(sbirdsLib, "oauth")` を足し、`api`（ストアを `db` に置くなら `db` も）の `dependsOn` に加えます。
 
 `OAuthProvider` は `/oauth/authorize`（GET・POST）・`/oauth/token`・`/oauth/revoke` を持ちます。次のことは lib が決めていて、サービスからは変えられません:
@@ -416,7 +443,7 @@ final class OAuthStore(xa: Transactor[IO]) extends sbirds.oauth.OAuthCodeStore(x
 
 final class OAuthRoutes(oauth: OAuthKeyStore, activity: ActivityStore, sessions: SessionAuth, cfg: ApiConfig) {
   private val host = new OAuthProvider.Host[AuthSession] {
-    val settings = OAuthProvider.Settings("stui", cfg.cookieSecure)     // 名前は Cookie（stui_oauth_csrf）・realm・画面の題に使う
+    val settings = OAuthProvider.Settings("stui", cfg.cookieSecure)     // 名前は Cookie（__Host-stui_oauth_csrf）・realm・画面の題に使う
     val codes = oauth
     def client(id: String) = IO.pure(cfg.oauthClients.find(_.id == id))
     def browserSession(req: Request[IO]) = sessions.fromRequest(req).map(_.filter(_.isSession))   // API キーの Bearer は None にする
@@ -446,10 +473,10 @@ final class OAuthRoutes(oauth: OAuthKeyStore, activity: ActivityStore, sessions:
 | `refresh` | None（`refresh_token` は unsupported_grant_type） | skereru・skuaka・skotare: `Some((req, c, refreshToken, form) => IO[Either[Failure, Token]])` |
 | `secretMatches(c, secret)` | 平文を定数時間で比べる | 秘密をハッシュで持つ（skiwi） |
 | `decisionSession(req)` | `browserSession` が無ければ「ログインが切れました…」 | 文言を分ける（skiwi） |
-| `limit(req)` | そのまま | フォームを読む前に本文の上限を掛ける（skawau） |
+| `limit(req)` | 本文を 64KB まで（`OAuthProvider.MaxFormBytes`） | 上限を変える（skawau） |
 | `authorized(…)` | 何もしない | 監査の記録 |
 
-`Settings` のそのほかの項目: `loginRedirectNoStore`・`backNoStore`・`revokeNoStore`（その応答に `Cache-Control: no-store` を付ける）、
+`Settings` のそのほかの項目: `csrf`（Some なら許可・拒否の POST で `Csrf.fromOwnScreen` も確かめる。全体に `Csrf.routes` を掛けていないサービス向け）、
 `invalidScopeDescription`、`grantTypeMissing`、`formValue`（トークン・失効のフォームの値の扱い。skotare は `v => Some(v.trim).filter(_.nonEmpty)`）、
 `unreadableForm`・`loginExpired`・`csrfExpired`（エラーの画面の文言）、`loginPath`、`codeTtlSeconds`。
 メタデータ（RFC 8414）が要るサービスは `OAuthProvider.metadata(publicUrl, scopes, refresh)` を足します（既定では付けません）。

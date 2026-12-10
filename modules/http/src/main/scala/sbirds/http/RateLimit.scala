@@ -93,12 +93,7 @@ object RateLimit {
    * 信じるプロキシでない最初の IP にする（クライアントが勝手に書いた左側の値は使わない）. 相手が分からなければ None.
    */
   def clientIp(req: Request[IO], trusted: List[Cidr[IpAddress]]): Option[String] =
-    req.remote.map(_.host).map { peer =>
-      val forwarded = req.headers.get(CIString("X-Forwarded-For")).toList.flatMap(_.toList)
-        .flatMap(_.value.split(',')).map(_.trim).filter(_.nonEmpty).reverse
-      val hops = peer.toString :: forwarded
-      hops.find(h => IpAddress.fromString(h).forall(ip => !trusted.exists(_.contains(ip)))).getOrElse(hops.last)
-    }
+    sbirds.observe.ClientIp.of(req, trusted)
 
   /** 数えるときの鍵（clientIp. IPv6 は /64 ごとにまとめる. 1人が大量のアドレスを使い分けられるため）. */
   def clientKey(req: Request[IO], trusted: List[Cidr[IpAddress]]): Option[String] =
