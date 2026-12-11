@@ -412,7 +412,7 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 | `LeaveGuard.install(dirty)` | 保存していない変更があるときに、画面を移る・閉じる前に確かめる |
 | `parts.Avatar`・`parts.Combo`・`Person`・`Opt` | 人のアイコン、オートコンプリート（`onQuery`・`filter = false` でサーバーの検索にも使える） |
 | `parts.UserPicker`・`PeopleSearch` | 人を探して選ぶ（`search: String => Future[List[Person]]`。`PeopleSearch` を使うと、選んだ Person から元の値を引ける。`combo` で Combo の見た目） |
-| `parts.EmojiPicker`・`CustomEmojis` | リアクションの絵文字（分類は `categories` で渡す）とカスタム絵文字（/api/emoji） |
+| `parts.EmojiPicker`・`CustomEmojis`・`EmojiSearch` | リアクションの絵文字（分類は `categories` で渡す）とカスタム絵文字（/api/emoji）。上の欄で、日本語・英語の名前で探せる（名前は Unicode CLDR の注釈。`EmojiNameData` は `tools/emoji-names.mjs` で作る） |
 | `parts.ApiTokenSettings`・`ApiTokens` | API トークンの作成・失効と MCP のつなぎ方（/api/tokens。文言は props） |
 | `Rich.directive(lowlight, languages)` | v-html の後処理（コードブロックの色付け・連携したサービスのリンクの名前。`LinkTitles.start` で動かす） |
 | `Dom`・`Images`・`Formats` | DOM のイベント・コピー・ダウンロード・ファイル、アイコンの切り抜き、頭文字・バイト数 |
@@ -561,3 +561,4 @@ sruru に登録したアプリケーションの名前（グループごとの�
   配る先・サービスごとに残す行（sw.js の `const SKIP = `・`const CACHE = `）・配らないリポジトリ（logback.xml は skorimako、haproxy.cfg は独自の設定を持つ skorimako・skereru・stiti・skotare・skakapo）は `tools/sbirds` の `SHARED_FILES` に書く。
   ひな形の中の `@SERVICE@` はリポジトリの名前に置き換わる。
 - `tools/sbirds`: sbirds の全リポジトリをまとめて扱う道具（`status`・`pull`・`test`・`fmt-check`・`lib-bump` など。`tools/sbirds help` で一覧）。
+- `tools/emoji-names.mjs`: 絵文字の名前の表（`EmojiNameData.scala`）を、Unicode CLDR の注釈（npm の `cldr-annotations-full`・`cldr-annotations-derived-full`）から作り直す。使い方はファイルの先頭。
