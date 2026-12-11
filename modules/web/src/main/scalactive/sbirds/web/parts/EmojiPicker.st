@@ -36,6 +36,12 @@ def foundCustoms(s: State) = computed { val q = EmojiSearch.normalize(s.q.v.trim
 def nothing(s: State, props: Props) = computed { s.q.v.trim.nonEmpty && found(s, props).v.isEmpty && foundCustoms(s).v.isEmpty }
 def title(e: String): String = EmojiSearch.name(e)
 
+/** 検索欄が空のときの Esc で閉じる（文字があるときの Esc は、欄を空にする. ブラウザの既定）. */
+def escape(s: State, props: Props, e: dom.Event): Unit = {
+  val k = e.asInstanceOf[dom.KeyboardEvent]
+  if (k.key == "Escape" && s.q.v.isEmpty) { k.preventDefault(); props.onClose(()) }
+}
+
 /** Enter で、いちばん上に出ているものを選ぶ. */
 def pickFirst(s: State, props: Props): Unit =
   foundCustoms(s).v.headOption.map(c => ":" + c.name + ":").orElse(found(s, props).v.headOption).foreach(props.onPick)
@@ -57,14 +63,14 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
 
 <template>
   <div :class='"picker" + (if (props.down) " down" else "") + (if (props.right) " right" else "")' @mousedown.stop="()">
+    <form class="find" @submit.prevent="pickFirst(s, props)">
+      <input type="search" v-model="s.q" ref="s.input" placeholder="絵文字を探す（例: いいね、笑顔、thumbs）" class="small-in"
+        @keydown="escape(s, props, event)">
+      <button type="button" class="ghost close" title="閉じる（Esc）" @click="props.onClose(())">✕</button>
+    </form>
     <div class="tabs-row">
       <button v-for="t in tabs(props)" type="button" :class="tabClass(s, t)" @click="s.tab := t">{{ t }}</button>
-      <span class="grow"></span>
-      <button type="button" class="ghost close" @click="props.onClose(())">✕</button>
     </div>
-    <form class="find" @submit.prevent="pickFirst(s, props)">
-      <input type="search" v-model="s.q" ref="s.input" placeholder="絵文字を探す（例: いいね、笑顔、thumbs）" class="small-in">
-    </form>
     <div v-if="searching(s)" class="grid">
       <button v-for="c in foundCustoms(s)" :key="c.name" type="button" class="em" :title='":" + c.name + ":"' @click='props.onPick(":" + c.name + ":")'>
         <img :src="c.url" alt="" class="cemoji"></button>
@@ -102,7 +108,7 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
 .tabs-row { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .tab { border: none; background: none; font-size: .72rem; padding: .25rem .45rem; border-radius: 6px 6px 0 0; color: var(--muted); }
 .tab.active { color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
-.close { font-size: .75rem; padding: 0 .35rem; }
+.close { flex: none; font-size: .85rem; padding: 0 .5rem; margin-left: 4px; }
 .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 1px; max-height: 210px; overflow-y: auto; }
 .em { border: none; background: none; font-size: 1.2rem; padding: .2rem; justify-content: center; border-radius: 6px; }
 .em:hover { background: var(--hover); }
@@ -112,7 +118,7 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
   width: 14px; height: 14px; padding: 0; justify-content: center; display: none; }
 .cwrap:hover .del { display: inline-flex; }
 .custom .row { margin-bottom: 4px; }
-.find { display: flex; margin-bottom: 4px; }
+.find { display: flex; align-items: center; margin-bottom: 4px; }
 .find input { flex: 1; min-width: 0; }
 .none { margin: .4rem; }
 .small-in { font-size: .8rem; padding: .2rem .4rem; }
