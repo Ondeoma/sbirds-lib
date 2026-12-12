@@ -10,7 +10,7 @@ import org.scalajs.dom
  * /api/me の appNames を set で入れる. 設定が無いときは、それぞれのサービスの名前（slug）のまま.
  * 画面では `{{ AppNames.self }}`・`{{ AppNames.of("stui") }}`（変わると描き直される）、Scala では `AppNames.nameOf("stui")`.
  * ロゴ（sruru のアプリケーションのアイコン、またはグループごとの上書き）は `:src="AppNames.logo(&quot;/logo.svg&quot;).v"`
- * のように、設定が無いときのサービスのロゴを渡して使う.
+ * のように、設定が無いときのサービスのロゴを渡して使う. タブのアイコン（favicon）も、set のときにそのロゴにする.
  */
 object AppNames {
 
@@ -36,7 +36,28 @@ object AppNames {
     names := m
     Sso.set(m)
     retitle(selfOf(m))
+    selfLogo(m).foreach(relogo)
   }
+
+  /**
+   * タブのアイコン（<link rel="icon">）を url にする（sruru のアプリケーションのアイコン）. 形式は url の先に任せるので
+   * type・sizes は外す. サーバーが index.html を差し替えていれば（Spa.indexPage）、読み込んだ直後から同じ url になっている.
+   */
+  def relogo(url: String): Unit = {
+    val u = url.trim
+    if (u.nonEmpty)
+      dom.document.querySelectorAll("link[rel~='icon']").foreach { n =>
+        val l = n.asInstanceOf[dom.Element]
+        if (l.getAttribute("href") != u) {
+          l.setAttribute("href", u)
+          l.removeAttribute("type")
+          l.removeAttribute("sizes")
+        }
+      }
+  }
+
+  private def selfLogo(m: Map[String, String]): Option[String] =
+    m.get("_logo:_self").orElse(m.get("_logo:" + service)).map(_.trim).filter(_.nonEmpty)
 
   /**
    * タブの題名（とブックマークの既定の名前）を、このサービスの表示名 name にする.
@@ -68,7 +89,7 @@ object AppNames {
 
   /** このサービス自身のロゴの URL（なければ default. 例: logo("/logo.svg")）. */
   def logo(default: String): CRV[String] =
-    names.mapC(m => m.get("_logo:_self").orElse(m.get("_logo:" + service)).getOrElse(default))
+    names.mapC(m => selfLogo(m).getOrElse(default))
 
   /** slug のアプリのロゴの URL（なければ default）. */
   def logoOf(slug: String, default: String): CRV[String] = names.mapC(_.getOrElse("_logo:" + slug, default))

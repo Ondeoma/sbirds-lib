@@ -13,7 +13,12 @@ class SpaTitleSpec extends CatsEffectSuite {
 
   private given org.typelevel.log4cats.LoggerFactory[IO] = org.typelevel.log4cats.noop.NoOpFactory[IO]
 
-  private val html = "<html><head><title>skea</title></head><body><div id=\"app\"></div></body></html>"
+  private val html =
+    """<html><head><title>skea</title>
+      |<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>
+      |<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"/>
+      |<link rel="apple-touch-icon" href="/apple-touch-icon.png"/>
+      |</head><body><div id="app"></div></body></html>""".stripMargin
 
   private val dir = {
     val d = Files.createTempDirectory("spa-title")
@@ -90,5 +95,47 @@ class SpaTitleSpec extends CatsEffectSuite {
     assertEquals(Spa.retitle("<title>a</title><title>b</title>", "x"), "<title>x</title><title>b</title>")
     assertEquals(Spa.retitle("<TITLE>\n a \n</TITLE>", "$1"), "<title>$1</title>")
     assertEquals(Spa.retitle("<html></html>", "x"), "<html></html>")
+  }
+
+  private val Logo = AppNames.LogoPrefix + AppNames.SelfKey
+
+  test("index.html: ロゴがあればタブのアイコンをそのロゴ 1 つにする（apple-touch-icon はそのまま）") {
+    for {
+      r <- get("/", Map(Logo -> "https://idp/app-icons/1?v=2"))
+      body <- r.as[String]
+    } yield {
+      assert(body.contains("""<link rel="icon" href="https://idp/app-icons/1?v=2"/>"""), body)
+      assert(!body.contains("favicon"), body)
+      assert(body.contains("apple-touch-icon.png"), body)
+      assert(body.contains("<title>skea</title>"), body)
+      assertEquals(header(r, "Cache-Control"), Some("private, no-cache"))
+      assertEquals(header(r, "Vary"), Some("Cookie"))
+    }
+  }
+
+  test("index.html: 表示名とロゴの両方を差し替える. http(s) とこのサーバーのパス以外のロゴは使わない") {
+    for {
+      both <- get("/", Map(AppNames.SelfKey -> "タスク管理", Logo -> "/brand-logos/x")).flatMap(_.as[String])
+      bad <- get("/", Map(Logo -> "javascript:alert(1)"))
+      badBody <- bad.as[String]
+      proto <- get("/", Map(Logo -> "//evil/x")).flatMap(_.as[String])
+    } yield {
+      assert(both.contains("<title>タスク管理</title>"), both)
+      assert(both.contains("""<link rel="icon" href="/brand-logos/x"/>"""), both)
+      assertEquals(badBody, html)
+      assertEquals(header(bad, "Cache-Control"), Some("no-cache"))
+      assertEquals(proto, html)
+    }
+  }
+
+  test("relink: アイコンの link をすべて 1 つにまとめ、URL をエスケープする. 無ければそのまま") {
+    assertEquals(
+      Spa.relink("""<link rel=icon href=a><LINK REL="shortcut icon" href="b">x""", "/l?a=1&b=\"2\""),
+      "<link rel=\"icon\" href=\"/l?a=1&amp;b=&quot;2&quot;\"/>\nx"
+    )
+    assertEquals(
+      Spa.relink("""<link rel="apple-touch-icon" href="a">""", "/l"),
+      """<link rel="apple-touch-icon" href="a">"""
+    )
   }
 }

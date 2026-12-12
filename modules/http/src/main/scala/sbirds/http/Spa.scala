@@ -33,7 +33,7 @@ object Spa {
    * LoggerFactory は各サービスの Main の given（Slf4jFactory）をそのまま使う.
    * finish: 応答の仕上げ（画面の CSP を付ける、特定のファイルだけ Cache-Control を変える、など. Cache-Control を付けた後に呼ぶ）.
    * appNames: ログイン中の人に見せるアプリの表示名（各サービスの SessionAuth.appNames）. 渡すと、index.html の <title> と
-   * PWA の manifest の名前を、sruru に登録した名前にする（[[indexPage]]・[[manifest]]）.
+   * タブのアイコン・PWA の manifest の名前を、sruru に登録したものにする（[[indexPage]]・[[manifest]]）.
    */
   def routes(dir: String,
              backend: Request[IO] => Boolean,
@@ -65,32 +65,43 @@ object Spa {
   private def personal(r: Response[IO]): Boolean =
     r.headers.get(org.typelevel.ci.CIString("Vary")).exists(_.exists(_.value.equalsIgnoreCase("Cookie")))
 
-  /** ログイン中の人に見せる、このサービス自身の表示名（無い・取れないときは None）. */
-  private def selfName(appNames: Request[IO] => IO[Map[String, String]], req: Request[IO]): IO[Option[String]] =
-    appNames(req).handleError(_ => Map.empty).map(_.get(AppNames.SelfKey).map(_.trim).filter(_.nonEmpty))
+  /** ログイン中の人に見せる、このサービス自身の表示名とロゴの URL（無い・取れないときは None）. */
+  private final case class Self(name: Option[String], logo: Option[String])
+
+  private def selfOf(appNames: Request[IO] => IO[Map[String, String]], req: Request[IO]): IO[Self] =
+    appNames(req).handleError(_ => Map.empty).map { m =>
+      def get(k: String) = m.get(k).map(_.trim).filter(_.nonEmpty)
+      Self(get(AppNames.SelfKey), get(AppNames.LogoPrefix + AppNames.SelfKey).filter(safeUrl))
+    }
+
+  /** アイコンに使える URL か（http・https、またはこのサーバーのパス. javascript: などは使わない）. */
+  private def safeUrl(u: String): Boolean =
+    u.startsWith("https://") || u.startsWith("http://") || (u.startsWith("/") && !u.startsWith("//"))
 
   private def readFile(dir: String, name: String): IO[Option[String]] =
     IO.blocking(java.nio.file.Files.readString(java.nio.file.Path.of(dir, name))).attempt.map(_.toOption)
 
   /**
-   * 画面の index.html. 表示名があれば <title> をその名前にして返す（ブックマークやタブに、読み込んだ直後から表示名が出るように）.
+   * 画面の index.html. 表示名があれば <title> をその名前に、ロゴ（sruru のアプリケーションのアイコン）があればタブのアイコン
+   * （<link rel="icon">）をそのロゴにして返す（ブックマークやタブに、読み込んだ直後から表示名とロゴが出るように）.
    * 人によって中身が変わるので、共有のキャッシュには置かせず（private・Vary: Cookie）、ETag も付けない.
-   * 表示名が無ければ、ファイルをそのまま返す.
+   * 表示名もロゴも無ければ、ファイルをそのまま返す.
    */
   def indexPage(dir: String, appNames: Request[IO] => IO[Map[String, String]], notFound: IO[Response[IO]])(using
     org.typelevel.log4cats.LoggerFactory[IO]): Request[IO] => IO[Response[IO]] =
     req =>
-      selfName(appNames, req).flatMap {
-        case Some(name) =>
+      selfOf(appNames, req).flatMap {
+        case Self(None, None) => StaticFile.fromPath(Path(dir) / "index.html", Some(req)).getOrElseF(notFound)
+        case Self(name, logo) =>
           readFile(dir, "index.html").flatMap {
             case Some(html) =>
+              val out = logo.foldLeft(name.foldLeft(html)(retitle))(relink)
               IO.pure(Response[IO](Status.Ok)
-                .withEntity(retitle(html, name))
+                .withEntity(out)
                 .withContentType(headers.`Content-Type`(MediaType.text.html, Charset.`UTF-8`))
                 .putHeaders("Vary" -> "Cookie"))
             case None => notFound
           }
-        case None => StaticFile.fromPath(Path(dir) / "index.html", Some(req)).getOrElseF(notFound)
       }
 
   private val TitleTag = "(?is)<title>.*?</title>".r
@@ -101,6 +112,18 @@ object Spa {
       html,
       scala.util.matching.Regex.quoteReplacement(s"<title>${sbirds.shared.Html.escape(name)}</title>")
     )
+
+  private val IconLink = """(?is)<link\b[^>]*\brel\s*=\s*["']?(?:shortcut\s+)?icon(?=["'\s/>])[^>]*>\s*""".r
+
+  /**
+   * HTML のタブのアイコン（<link rel="icon">. 複数あってもすべて）を、url の 1 つにする（最初のものの場所に置く）.
+   * 形式（SVG・PNG など）は url の先に任せるので、type・sizes は付けない. アイコンの link が無ければそのまま.
+   */
+  def relink(html: String, url: String): String =
+    IconLink.findFirstMatchIn(html).fold(html) { m =>
+      val tag = s"""<link rel="icon" href="${sbirds.shared.Html.escape(url)}"/>"""
+      html.substring(0, m.start) + tag + "\n" + IconLink.replaceAllIn(html.substring(m.start), "")
+    }
 
   /** PWA の manifest のパス（frontend/public/manifest.webmanifest） */
   val ManifestPath = "/manifest.webmanifest"
@@ -115,7 +138,7 @@ object Spa {
   def manifest(dir: String, appNames: Request[IO] => IO[Map[String, String]]): HttpRoutes[IO] =
     HttpRoutes[IO] {
       case req @ GET -> _ if req.pathInfo.renderString == ManifestPath =>
-        cats.data.OptionT(selfName(appNames, req).flatMap {
+        cats.data.OptionT(selfOf(appNames, req).map(_.name).flatMap {
           case None => IO.pure(None)
           case Some(name) =>
             readFile(dir, ManifestPath.drop(1)).map {
