@@ -123,7 +123,7 @@ object RateLimit {
 
   /**
    * 全サービス共通の数え方. ログインしなくても届く入口だけを数える:
-   *  - auth（RATE_LIMIT_AUTH）: /auth/… と /oauth/authorize.
+   *  - auth（RATE_LIMIT_AUTH）: /auth/… と /oauth/authorize（/auth/user-events は数えない）.
    *  - public（RATE_LIMIT_PUBLIC）: /oauth/token・/oauth/revoke（連携するサービスのサーバーが同じ IP から利用者の数だけ呼ぶので緩い枠）と /api/public/….
    *  - それ以外は数えない.
    * extra はサービスごとの違い（先に見る）: 追加で数えるパスは枠（b.auth・b.public・b.counter(…)）を、対象から外すパスは b.skip を返す.
@@ -135,6 +135,9 @@ object RateLimit {
     extra: Buckets => PartialFunction[Request[IO], List[RateCounter]] = _ => PartialFunction.empty): HttpRoutes[IO] = {
     val b = new Buckets(cfg, clock)
     val common: Request[IO] => List[RateCounter] = {
+      // IdP からの利用者の知らせ（UserEventRoutes）は、止めた人の数だけ同じ IP から続けて届くので数えない
+      // （本文の上限と署名の確かめで守る. 鍵の取り直しも OidcClient で間隔を空ける）
+      case Path("auth" :: "user-events" :: Nil) => b.skip
       case Path("auth" :: _) | Path("oauth" :: "authorize" :: _) => b.auth
       case Path("oauth" :: ("token" | "revoke") :: _) | Path("api" :: "public" :: _) => b.public
       case _ => b.skip

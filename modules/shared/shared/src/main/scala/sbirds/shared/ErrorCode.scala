@@ -29,6 +29,8 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case TooManyRequests extends LibErrorCode("SBL-1004", 429, "しばらく待ってから、もう一度お試しください")
   case TooLarge extends LibErrorCode("SBL-1005", 413, "送られたデータが大きすぎます")
   case FileInfected extends LibErrorCode("SBL-1101", 422, "ウイルスが見つかったため、ファイルを保存できませんでした")
+  case UserEventBadRequest extends LibErrorCode("SBL-1006", 400, "利用者の変更の知らせの本文が正しくありません")
+  case UserEventUnverified extends LibErrorCode("SBL-1007", 401, "利用者の変更の知らせを確かめられませんでした")
   case Unexpected extends LibErrorCode("SBL-9001", 500, "サーバーでエラーが起きました")
   case BusHandlerFailed extends LibErrorCode("SBL-9101", 500, "ノード間の通知の処理に失敗しました")
   case BusListenerDisconnected extends LibErrorCode("SBL-9102", 503, "ノード間の通知の接続が切れました（つなぎ直します）")
@@ -46,6 +48,10 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case ScanUnavailable
     extends LibErrorCode("SBL-9501", 503, "ウイルスチェックを行えないため、ファイルを保存できませんでした。しばらくしてからお試しください")
   case ScanSkippedOnFailure extends LibErrorCode("SBL-9502", 500, "ウイルスチェックを行えなかったため、チェックせずに保存しました")
+  case UserEventFailed extends LibErrorCode("SBL-9401", 500, "利用者の変更の知らせを処理できませんでした")
+  case IdpStatusFailed
+    extends LibErrorCode("SBL-9402", 502, "IdP に利用者の状態を問い合わせられませんでした（この回の照らし合わせは飛ばします）")
+  case UserReconcileFailed extends LibErrorCode("SBL-9403", 500, "IdP との利用者の照らし合わせに失敗しました")
 }
 
 /**

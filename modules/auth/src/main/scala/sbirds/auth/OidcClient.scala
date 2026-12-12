@@ -8,12 +8,15 @@ import org.http4s.circe.CirceEntityDecoder.*
 import org.http4s.client.Client
 
 import java.time.Instant
+import scala.concurrent.duration.*
 
 /** OIDC プロバイダ向けのクライアント（Authorization Code + PKCE + nonce. ID トークンは署名・iss・aud・exp・nonce を検証する）. */
 final class OidcClient private (cfg: OidcConfig,
                                 http: Client[IO],
                                 meta: Ref[IO, Option[ProviderMetadata]],
-                                keys: Ref[IO, List[Json]]) {
+                                keys: Ref[IO, List[Json]],
+                                lastFetch: Ref[IO, Option[FiniteDuration]],
+                                minRefetch: FiniteDuration) {
 
   def config: OidcConfig = cfg
 
@@ -48,17 +51,41 @@ final class OidcClient private (cfg: OidcConfig,
     )
       .flatTap(keys.set)
 
-  /** 署名を検証する. 鍵が見つからなければ JWKS を取り直してもう一度（IdP の鍵の入れ替え）. */
-  private def verifySignature(m: ProviderMetadata, idToken: String): IO[Unit] =
-    keys.get.flatMap(ks => if ks.isEmpty then fetchKeys(m) else IO.pure(ks)).flatMap { ks =>
-      Jws.verify(idToken, ks, cfg.clientSecret, m.idTokenAlgs) match {
-        case Right(_) => IO.unit
-        case Left(_) =>
-          fetchKeys(m).flatMap(ks2 =>
-            IO.fromEither(Jws.verify(idToken, ks2, cfg.clientSecret, m.idTokenAlgs).leftMap(new RuntimeException(_)))
-          )
+  /**
+   * JWKS を取り直す. 前に取ってから minRefetch の間は取らず、手元の鍵を返す
+   * （偽の kid の JWT を送り続けて、IdP に JWKS を取らせ続ける踏み台にさせないため. 鍵の入れ替えも minRefetch 待てば通る）.
+   */
+  private def refreshKeys(m: ProviderMetadata): IO[List[Json]] =
+    IO.monotonic.flatMap { now =>
+      lastFetch.modify { last =>
+        if last.forall(t => now - t >= minRefetch) then (Some(now), true) else (last, false)
+      }
+    }.flatMap(due => if due then fetchKeys(m) else keys.get)
+
+  /**
+   * IdP の鍵（JWKS）で署名を確かめる. 鍵が見つからなければ JWKS を取り直してもう一度（IdP の鍵の入れ替え.
+   * 取り直しは minRefetch に 1 回まで）.
+   * 署名が合わなければ Left. IdP の設定・鍵を取れないとき（通信の失敗）は例外.
+   * ID トークンのほか、IdP が同じ鍵で署名する JWT（利用者の変更の知らせ `UserEvents`）にも使う.
+   */
+  def checkSignature(jwt: String): IO[Either[String, Unit]] =
+    discover.flatMap(checkSignature(_, jwt))
+
+  private def checkSignature(m: ProviderMetadata, jwt: String): IO[Either[String, Unit]] =
+    keys.get.flatMap(ks => if ks.isEmpty then refreshKeys(m) else IO.pure(ks)).flatMap { ks =>
+      Jws.verify(jwt, ks, cfg.clientSecret, m.idTokenAlgs) match {
+        case r @ Right(_) => IO.pure(r)
+        case l @ Left(_) =>
+          refreshKeys(m).map { ks2 =>
+            // 取り直さなかった（間隔の内）なら、同じ鍵なので確かめ直さない
+            if ks2 eq ks then l else Jws.verify(jwt, ks2, cfg.clientSecret, m.idTokenAlgs)
+          }
       }
     }
+
+  /** 署名を検証する（合わなければ例外）. */
+  private def verifySignature(m: ProviderMetadata, idToken: String): IO[Unit] =
+    checkSignature(m, idToken).flatMap(r => IO.fromEither(r.leftMap(new RuntimeException(_))))
 
   /** extra は認可の要求に足すパラメータ（login_hint・prompt など）. */
   def authorizationUri(state: String,
@@ -114,6 +141,15 @@ final class OidcClient private (cfg: OidcConfig,
 }
 
 object OidcClient {
-  def create(cfg: OidcConfig, http: Client[IO]): IO[OidcClient] =
-    (Ref.of[IO, Option[ProviderMetadata]](None), Ref.of[IO, List[Json]](Nil)).mapN(new OidcClient(cfg, http, _, _))
+
+  /** JWKS を取り直す間隔の下限の既定. */
+  val DefaultMinRefetch: FiniteDuration = 60.seconds
+
+  /** minRefetch: JWKS を取り直す間隔の下限（鍵が見つからない JWT が続いても、この間に 1 回しか取らない）. */
+  def create(cfg: OidcConfig, http: Client[IO], minRefetch: FiniteDuration = DefaultMinRefetch): IO[OidcClient] =
+    (
+      Ref.of[IO, Option[ProviderMetadata]](None),
+      Ref.of[IO, List[Json]](Nil),
+      Ref.of[IO, Option[FiniteDuration]](None)
+    ).mapN(new OidcClient(cfg, http, _, _, _, minRefetch))
 }

@@ -63,4 +63,70 @@ class IdpDirectorySpec extends munit.FunSuite {
     }.unsafeRunSync()
     assertEquals(registered, List("a"))
   }
+
+  // ---------------------------------------------------------------- status（照らし合わせ）
+
+  private def statusOf(r: IO[Response[IO]], to: FiniteDuration = 30.seconds) =
+    new IdpDirectory(client(_ => r), Some(cfg), statusTimeout = to).status(List("a", "b"))
+
+  test("status: POST・Basic・本文の subs で問い合わせ、active・revoked（理由）・unknown を返す") {
+    var seen: Option[(Request[IO], Json)] = None
+    val http = client { req =>
+      req.as[Json].flatMap { body =>
+        seen = Some((req, body))
+        Ok(Json.obj("users" -> Json.arr(
+          Json.obj("sub" -> Json.fromString("a"), "status" -> Json.fromString("active")),
+          Json.obj(
+            "sub" -> Json.fromString("b"),
+            "status" -> Json.fromString("revoked"),
+            "reason" -> Json.fromString("disabled")
+          ),
+          Json.obj("sub" -> Json.fromString("c"), "status" -> Json.fromString("unknown")),
+          Json.obj("sub" -> Json.fromString("頼んでいない人"), "status" -> Json.fromString("active"))
+        )))
+      }
+    }
+    val got = new IdpDirectory(http, Some(cfg)).status(List("a", "b", "c", "a")).unsafeRunSync()
+    assertEquals(
+      got,
+      Right(Map("a" -> IdpStatus.Active, "b" -> IdpStatus.Revoked("disabled"), "c" -> IdpStatus.Unknown))
+    )
+    val (req, body) = seen.get
+    assertEquals(req.method, Method.POST)
+    assertEquals(req.uri.path.renderString, "/api/directory/status")
+    assertEquals(body, Json.obj("subs" -> Json.arr(Json.fromString("a"), Json.fromString("b"), Json.fromString("c"))))
+    assertEquals(
+      req.headers.get[Authorization].collect { case Authorization(BasicCredentials(u, p)) => (u, p) },
+      Some(("app+id", "s%2Bcret%2F%3D"))
+    )
+  }
+
+  test("status: 5xx・4xx・時間切れ・つながらない・形の誤り・OIDC なし・件数の超過は Left（空と混ぜない）") {
+    val lefts = List(
+      statusOf(IO.pure(Response[IO](Status.InternalServerError))),
+      statusOf(IO.pure(Response[IO](Status.ServiceUnavailable))),
+      statusOf(IO.pure(Response[IO](Status.Unauthorized))),
+      statusOf(IO.never, 50.millis),
+      statusOf(IO.raiseError(new java.net.ConnectException("refused"))),
+      statusOf(Ok(Json.obj("x" -> Json.arr()))),
+      statusOf(Ok(Json.obj("users" -> Json.arr(Json.obj(
+        "sub" -> Json.fromString("a"),
+        "status" -> Json.fromString("gone")
+      ))))),
+      statusOf(Ok(Json.obj("users" -> Json.arr(Json.obj(
+        "sub" -> Json.fromString("a"),
+        "status" -> Json.fromString("revoked")
+      ))))),
+      new IdpDirectory(client(_ => Ok(Json.obj("users" -> Json.arr()))), None).status(List("a")),
+      new IdpDirectory(client(_ => Ok(Json.obj("users" -> Json.arr()))), Some(cfg))
+        .status(List.tabulate(IdpDirectory.MaxStatusBatch + 1)(_.toString))
+    ).map(_.unsafeRunSync())
+    lefts.zipWithIndex.foreach((r, i) => assert(r.isLeft, s"$i: $r"))
+    // 空の一覧は問い合わせずに空
+    assertEquals(
+      new IdpDirectory(client(_ => IO.raiseError(new RuntimeException("呼ばない"))), Some(cfg)).status(Nil)
+        .unsafeRunSync(),
+      Right(Map.empty)
+    )
+  }
 }

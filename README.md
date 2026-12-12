@@ -40,6 +40,15 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 - `Jws.verify` に `allowed`（受け付ける alg）を足し、`OidcClient` は IdP の `id_token_signing_alg_values_supported` で絞る。
 - `JdkWebSocket` は受け取った順にフレームを積む（並行の Dispatcher で順序が入れ替わり得た）。
 - `SecretBox.checkSecret`（32 文字以上か）を足した。各サービスの設定の読み取りで APP_SECRET に使う。
+- IdP（sruru）で使えなくなった利用者を、サービスで止める部品を足した（足しただけで、今の API は変えていない。組み込み方は「IdP で使えなくなった利用者を止める（サービスの組み込み方）」の節）:
+  `sbirds.auth.UserEvents`・`UserEvent`・`UserEventHandler`・`IdpDirectory.status`・`IdpStatus`、`sbirds.http.UserEventRoutes`・`UserReconciler`、
+  `JobLock.acquireIfFree`・`JobLock.once`（同じノードでも延長しないリース）、`OidcClient.checkSignature`。エラーコード `SBL-1006`・`SBL-1007`・`SBL-9401`〜`SBL-9403`。
+  `http` は `db` に依存するようになった（`UserReconciler` が `JobLock`・`Periodic` を使う）。
+  各サービスに重なって書かれていた所を lib にまとめた: `UserEventRoutes.optional`・`UserReconciler.optional`（OIDC を使うときだけつなぐ・動かす）、
+  `sbirds.db.IdpRevokeSql`（止める・戻す・sub の一覧の SQL。表と列の名前だけを渡す）、テスト用の偽の IdP `sbirds.devidp.FakeIdp`
+  （発見の文書・JWKS の HttpApp と、知らせの JWT を作る。サービスは build.sbt で `libDevidp % Test` に依存して使う）。
+- `OidcClient`: 鍵（kid）が見つからないときの JWKS の取り直しは、60 秒に 1 回まで（`OidcClient.create(cfg, http, minRefetch)` で変えられる）。
+  偽の kid の JWT で IdP に JWKS を取らせ続けられないようにするため。IdP の鍵を入れ替えた直後は、最大 60 秒、新しい鍵の ID トークン・知らせを断る。
 - ファイルを分けた（パッケージ・名前は同じ）: `Oidc.scala` → `OidcTypes`・`IdToken`・`Jws`・`OidcClient`、`Crypto.scala` → `Crypto`・`ApiKeys`・`SecretBox`、
   `Push.scala` → `PushStore`・`PushMessage`・`PushService`。HTML のエスケープは `sbirds.shared.Html`、手元のホストの判定は `sbirds.shared.LocalHost` に 1 つにした。
 
@@ -49,17 +58,17 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 |---|---|---|
 | `sharedJVM` / `sharedJS` | `sbirds.shared` | 日時（Timestamp）、エラーの応答（ErrorDto）、エラーコード（ErrorCode・AppError・LibErrorCode）、戻り先のパスの確認（SafePath）、WebRTC の ICE サーバー（`IceServer`） |
 | `observe` | `sbirds.observe` | OpenTelemetry（ログ・メトリクス・トレース）、コード付きのログ（`Log.report`） |
-| `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`） |
+| `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`）、IdP からの利用者の変更の受け口（`UserEventRoutes`）と 1 日 1 回の照らし合わせ（`UserReconciler`） |
 | `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`） |
 | `net` | `sbirds.net` | SSRF 対策: アドレスの判定表（`NetAddress`）、宛先の確認と、確かめた IP にそのままつなぐクライアント・ソケット（`NetGuard`） |
-| `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す） |
+| `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す。`status` で使えなくなった人の照らし合わせ）、利用者の変更の知らせの確かめ（`UserEvents`）とサービスの処理（`UserEventHandler`） |
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
 | `push` | `sbirds.push` | Web Push（VAPID）による通知、購読の API（`PushRoutes`） |
 | `mail` | `sbirds.mail` | SMTP でのメールの送信。`MailContent`（段落・ボタン・コード・注意書き）から、文字の本文と HTML の両方を作る |
 | `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・ファイルへの書き出し・接頭辞での削除・トレースのスパンつき）・保存の前のウイルスチェック（`ScanningBlobStore`・`ClamdScanner`） |
 | `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`） |
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
-| `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ |
+| `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ（`DevIdp`）と、テスト用の偽の IdP（`FakeIdp`） |
 | `web`（Scala.js） | `sbirds.web` | PWA・観測（RUM）・モーダル・ルートの補助・アプリの表示名（`AppNames`）、sruru で使用中のアカウントに合わせる・切り替える（`Sso`）、この端末の設定と画面の色（`LocalPrefs`・`ThemeSwitch`）、日時の表示（`Dates`）、`.st` の部品（`sbirds.web.parts`: `Modal`・`PushToggle`・`AccountSwitcher`（ユーザーのメニューに置くアカウントの切り替え）・`Combo`・`DialogHost`・`ToastHost`・`UserPicker` など） |
 
 ## 共通の部品の使い方
@@ -547,6 +556,89 @@ OidcLoginFlow.logoutRedirect(oidc, idToken, s"${cfg.publicUrl}/", fallback = "/"
 `StateCookie` の引数でサービスごとの今の値を渡します: `maxAge`（600 か 900）、`path`（既定 `/auth`）、`hashed`（Cookie には state の SHA-256 を入れる）、
 `clear`（`Never`・`OnSuccess`〈既定。`loggedIn` が 302 を返したとき〉・`Always`）、`checkWithoutCode`（code が無くても先に Cookie と照合する）。
 `Errors.respondLogged(code, logDetail, req, cause)` は、詳細をログにだけ出して、利用者には code の既定の文言を返します。
+
+### IdP で使えなくなった利用者を止める（サービスの組み込み方）
+
+sruru で無効にした・アクセスを許すグループから外した・同意を取り消した・削除した人を、各サービスでも自動で止め、sruru で戻したら自動で戻します。
+知らせ（push）と、取りこぼしの保険の 1 日 1 回の照らし合わせの 2 つで届きます。サービスが書くのは「止める」「戻す」の 2 つの処理だけで、
+その SQL も `IdpRevokeSql` にあるので、サービスに残るのはサービス固有の後始末（接続を切る・監査ログなど）だけです。
+
+| 部品 | 置き場所 | 役目 |
+|---|---|---|
+| `UserEvents`・`UserEvent` | `auth`（`sbirds.auth`） | `user_update_token` の JWT を確かめて `Updated(sub, claims)` か `Revoked(sub, reason)` にする（typ・iss・aud・exp・events・reason・署名） |
+| `UserEventHandler` | `auth`（`sbirds.auth`） | サービスが実装する: `revoked(sub, reason)`・`restored(sub)`・`updated(sub, claims)`（既定は何もしない） |
+| `IdpDirectory.status`・`IdpStatus` | `auth`（`sbirds.auth`） | `POST {issuer}/api/directory/status` で `Active`・`Revoked(reason)`・`Unknown` を問い合わせる。失敗は Left（空と混ぜない） |
+| `IdpRevokeSql` | `db`（`sbirds.db`） | 止める（`revoke`）・戻す（`restore`）・照らし合わせる sub の一覧（`subs`）の SQL。`ConnectionIO` を返す |
+| `UserEventRoutes` | `http`（`sbirds.http`） | `POST /auth/user-events` の受け口。成功 204・本文の誤り 400・確かめの失敗 401・handler の失敗 500。`optional` は OIDC があるときだけつなぐ |
+| `UserReconciler` | `http`（`sbirds.http`） | 500 件ずつ問い合わせ、revoked は `revoked`、active は `restored` を呼ぶ。失敗した回は何もしない。`job_lock` で全ノードを通して 1 日 1 回。`optional` は OIDC があるときだけ動かす |
+| `FakeIdp` | `devidp`（`sbirds.devidp`） | テスト用の偽の IdP。発見の文書・JWKS の `HttpApp`、`oidc`、知らせの JWT（`revoked`・`updated`。`forged = true` で署名の合わない偽物）、`post` |
+
+理由（`reason`）は `disabled`・`access_removed`・`consent_revoked`・`deleted` のどれか（`UserEvents.Reasons`）です。
+`/auth/user-events` は Cookie を使わず署名付きの JWT だけで確かめるので、CSRF の確認の対象外です（sruru からの要求には Cookie が付かないので、`Csrf` を全体に掛けていても通ります）。
+
+1. マイグレーション（管理者が手で止める `disabled` とは別の列にする）:
+
+   ```sql
+   alter table app_user add column idp_revoked_at timestamptz, add column idp_revoked_reason text;
+   ```
+
+2. Store（`IdpRevokeSql` に表と列の名前を渡す。既定は `app_user`・`id`（uuid）・`sub`・`session`・`user_id`・`idp_revoked_at`・`idp_revoked_reason`）:
+
+   ```scala
+   private val idp = IdpRevokeSql()   // 例: IdpRevokeSql(users = "users", sessions = "sessions", touch = Some("updated_at"), skip = Some("service"))
+
+   // 止める: 印を付け（付いていれば時刻はそのまま）、画面のセッションを消す. Some(Revoked(id, newly)) を返す（newly: 今回はじめて止めた）
+   def idpRevoke(sub: String, reason: String): IO[Unit] = tx(idp.revoke(sub, reason)).void
+   // 戻す: IdP で止めた印だけを外す（管理者が手で付けた disabled は変えない）. 印を外した人の ID を返す
+   def idpRestore(sub: String): IO[Unit] = tx(idp.restore(sub)).void
+   // 照らし合わせる sub（止めた人も含める. 既定は dev: で始まる sub を除く. 除く頭・条件を足せる）
+   def oidcSubs: IO[List[String]] = tx(idp.subs(List(IdpRevokeSql.DevPrefix, "agent:"), Some(fr"not is_bot")))
+   ```
+
+   - `touch` は止める・戻すときに `now()` を入れる列（`updated_at` など）、`skip` は真なら止めず照らし合わせにも入れない boolean の列（サービスの利用者など）。
+   - 名前は `Fragment.const` でそのまま SQL に埋めるので、コードに書いた定数だけを渡します（識別子の形でなければ作るときに失敗します）。
+   - あわせて、画面のセッション・API トークン・連携のトークンを確かめる所すべてで、`idp_revoked_at` があれば `disabled` と同じく断ります。
+     OIDC のログインに成功したら `idp_revoked_at` を空にします（sruru が使ってよいと判断したため）。
+
+3. handler（知らせの送り直しと、毎日の照らし合わせで何度も呼ばれるので、何度呼ばれても同じ結果にする。知らない sub は何もしない）:
+
+   ```scala
+   final class IdpUserEvents(users: UserStore) extends sbirds.auth.UserEventHandler {
+     def revoked(sub: String, reason: String): IO[Unit] = users.idpRevoke(sub, reason)   // ＋接続を切る・監査ログなど
+     def restored(sub: String): IO[Unit] = users.idpRestore(sub)
+     // 名前・メールアドレスも更新するなら: override def updated(sub: String, claims: Json): IO[Unit] = …
+   }
+   ```
+
+4. Main でつなぐ（受け口はログインを求める認証より前に。照らし合わせは `loops` などで `background` に。`lock` は今の `new JobLock(xa, cfg.nodeId)`）:
+
+   ```scala
+   val idpEvents = new IdpUserEvents(users)
+   // 受け口: oidc は Option[OidcClient]（OIDC を使わないときは何もつながない）
+   val userEvents = UserEventRoutes.optional(oidc, idpEvents)
+   // 1 日 1 回の照らし合わせ（OIDC を使わないときはすぐ終わる. 問い合わせ先は oidc の設定から作る）
+   val reconcile: IO[Unit] = UserReconciler.optional(oidc, http, lock, idpEvents)(users.oidcSubs)
+   ```
+
+   `UserReconciler.daily` は 1 時間ごとに `job_lock` の `idp-reconcile` を確かめ、空いていたノードだけが動かします（23 時間空ける）。
+   間隔などを変えるときは `new UserReconciler(directory, subs, handler).daily(lock, every = …, check = …)`。1 回だけ動かすときは `runOnce`。
+
+5. テスト（build.sbt の api に `libDevidp % Test` を足す。`lazy val libDevidp = ProjectRef(sbirdsLib, "devidp")`）:
+
+   ```scala
+   for {
+     oidc <- FakeIdp.oidc
+     app = UserEventRoutes(oidc, idpEvents).orNotFound
+     fake <- app.run(FakeIdp.post(FakeIdp.revoked(sub, forged = true)))   // 401
+     ok <- app.run(FakeIdp.post(FakeIdp.revoked(sub, "deleted")))          // 204
+     back <- app.run(FakeIdp.post(FakeIdp.updated(sub)))                   // 204
+   } yield ()
+   ```
+
+6. sruru に、そのサービスのクライアントの `user_update_uri` として `https://<サービス>/auth/user-events` を登録します（構築の `apps.yml` の sruru の登録）。
+
+ログに出るコード: 本文の誤り `SBL-1006`（400）・確かめの失敗 `SBL-1007`（401）・handler の失敗や IdP の鍵を取れない `SBL-9401`（500。sruru が送り直す）、
+照らし合わせの問い合わせの失敗 `SBL-9402`（その回は何もしない）・1 人分の handler の失敗 `SBL-9403`（ほかの人は続ける）。
 
 ## エラーコード
 

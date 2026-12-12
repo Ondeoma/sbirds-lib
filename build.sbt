@@ -67,6 +67,11 @@ lazy val auth = (project in file("modules/auth"))
   .settings(name := "sbirds-auth")
   .settings(commonTest)
   .settings(
+    // テスト用の偽の IdP（devidp の FakeIdp）. devidp は auth に依存するので、auth のテストではソースを直接取り込む
+    Test / unmanagedSources += baseDirectory.value / ".." / "devidp" / "src" / "main" / "scala" / "sbirds" / "devidp" /
+      "FakeIdp.scala"
+  )
+  .settings(
     libraryDependencies ++= Seq(
       "org.http4s" %% "http4s-client" % http4sV,
       "org.http4s" %% "http4s-circe" % http4sV,
@@ -75,10 +80,10 @@ lazy val auth = (project in file("modules/auth"))
     )
   )
 
-// HTTP の API の共通部分（エラーコードと応答・ログ）
+// HTTP の API の共通部分（エラーコードと応答・ログ）と、IdP からの利用者の変更の受け手（知らせ・1 日 1 回の照らし合わせ）
 lazy val http = (project in file("modules/http"))
   .settings(name := "sbirds-http")
-  .dependsOn(shared.jvm, observe, auth)
+  .dependsOn(shared.jvm, observe, auth, db, devidp % Test)
   .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(

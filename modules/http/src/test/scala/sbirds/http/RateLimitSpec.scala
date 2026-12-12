@@ -48,8 +48,16 @@ class RateLimitSpec extends CatsEffectSuite {
       token <- statuses(app, 2, from("203.0.113.3", Method.POST, uri"/oauth/token"))
       revoke <- statuses(app, 1, from("203.0.113.3", Method.POST, uri"/oauth/revoke"))
       pub <- statuses(app, 1, from("203.0.113.3", Method.GET, uri"/api/public/abc"))
-      // それ以外は数えない
-      rest <- List(uri"/api/me", uri"/mcp", uri"/oauth/other", uri"/api/oauth/grants", uri"/hooks/abc", uri"/")
+      // それ以外は数えない（IdP からの利用者の知らせ /auth/user-events も）
+      rest <- List(
+        uri"/api/me",
+        uri"/mcp",
+        uri"/oauth/other",
+        uri"/api/oauth/grants",
+        uri"/hooks/abc",
+        uri"/",
+        uri"/auth/user-events"
+      )
         .flatTraverse(u => statuses(app, 10, from("203.0.113.1", Method.POST, u)))
     } yield {
       assertEquals(login.map(_.status), authLimited)
