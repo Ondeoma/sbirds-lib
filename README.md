@@ -56,7 +56,7 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
 | `push` | `sbirds.push` | Web Push（VAPID）による通知、購読の API（`PushRoutes`） |
 | `mail` | `sbirds.mail` | SMTP でのメールの送信。`MailContent`（段落・ボタン・コード・注意書き）から、文字の本文と HTML の両方を作る |
-| `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・ファイルへの書き出し・接頭辞での削除・トレースのスパンつき） |
+| `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・ファイルへの書き出し・接頭辞での削除・トレースのスパンつき）・保存の前のウイルスチェック（`ScanningBlobStore`・`ClamdScanner`） |
 | `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`） |
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
 | `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ |
@@ -191,6 +191,23 @@ s3.deletePrefix(prefix)                                      // 接頭辞のも�
 `BlobMeta` の `size` は返す中身の大きさ、`total` は全体の大きさ、`range` は返した範囲（両端を含む）です。範囲を扱えない `BlobStore`
 （テスト用の実装など）は、範囲を指定しても全体を返します（`range` が None）。`BlobMeta(contentType, size)` は全体を返すときの形です。
 `S3BlobStore` の読み書きは、トレースのスパン（`s3.put`・`s3.get`・`s3.delete`・`s3.copy`・`s3.head`・`s3.download`・`s3.delete_prefix`）になります。
+
+#### 保存の前のウイルスチェック（ClamAV）
+
+```scala
+val scan = ScanConfig.fromEnv(Env.opt)                       // Either[String, Option[ScanConfig]]. CLAMAV がなければ None
+val store = ScanningBlobStore.wrap(s3, scan)                 // put の前に clamd で調べる（設定がなければ s3 のまま）
+ScanningBlobStore.check(ClamdScanner(cfg), cfg.onFail, path, "名前") // BlobStore を通さずに保存するところ
+```
+
+| 環境変数 | 意味 |
+|---|---|
+| `CLAMAV` | clamd の `host:port`（INSTREAM で送る）。なければ調べない |
+| `CLAMAV_ON_FAIL` | clamd につながらないとき。`reject`（既定。SBL-9501 の 503 で断る）か `allow`（SBL-9502 をログに出して保存する） |
+| `CLAMAV_MAX_MB` | これより大きいファイルは調べずに保存する（既定 100）。clamd の `StreamMaxLength` 以下にする |
+
+- ウイルスが見つかったら保存せず、`AppError`（SBL-1101、422）にする。`Errors.handle` を通せば、コード付きの応答とログになる。
+- ファイルは少しずつ送り、メモリに読み込まない。`copy` は調べ済みの中身を写すだけなので調べない。
 
 ### 環境変数（`sbirds.http.Env`）
 

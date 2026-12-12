@@ -28,6 +28,7 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case CrossSite extends LibErrorCode("SBL-1003", 403, "別のサイトからの要求は受け付けません")
   case TooManyRequests extends LibErrorCode("SBL-1004", 429, "しばらく待ってから、もう一度お試しください")
   case TooLarge extends LibErrorCode("SBL-1005", 413, "送られたデータが大きすぎます")
+  case FileInfected extends LibErrorCode("SBL-1101", 422, "ウイルスが見つかったため、ファイルを保存できませんでした")
   case Unexpected extends LibErrorCode("SBL-9001", 500, "サーバーでエラーが起きました")
   case BusHandlerFailed extends LibErrorCode("SBL-9101", 500, "ノード間の通知の処理に失敗しました")
   case BusListenerDisconnected extends LibErrorCode("SBL-9102", 503, "ノード間の通知の接続が切れました（つなぎ直します）")
@@ -42,6 +43,9 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
     extends LibErrorCode("SBL-9204", 500, "マイグレーションが DB の今の状態と合いません（列・表がすでにあるなど）。履歴の表と実際の表を確かめてください")
   case PushFailed extends LibErrorCode("SBL-9301", 500, "プッシュ通知を送れませんでした")
   case PushRejected extends LibErrorCode("SBL-9302", 502, "プッシュのサービスが通知を受け付けませんでした")
+  case ScanUnavailable
+    extends LibErrorCode("SBL-9501", 503, "ウイルスチェックを行えないため、ファイルを保存できませんでした。しばらくしてからお試しください")
+  case ScanSkippedOnFailure extends LibErrorCode("SBL-9502", 500, "ウイルスチェックを行えなかったため、チェックせずに保存しました")
 }
 
 /**
