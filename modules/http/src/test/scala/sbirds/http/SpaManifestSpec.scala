@@ -67,7 +67,8 @@ class SpaManifestSpec extends CatsEffectSuite {
     } yield {
       assertEquals(parse(body).toOption.get.hcursor.get[String]("name").toOption, Some("stui"))
       assertEquals(idx.status, Status.Ok)
-      assertEquals(header(idx, "Cache-Control"), Some("no-cache"))
+      // 画面（index.html）は表示名を <title> に入れるので、人ごとの応答になる（SpaTitleSpec）
+      assertEquals(header(idx, "Cache-Control"), Some("private, no-cache"))
     }
   }
 

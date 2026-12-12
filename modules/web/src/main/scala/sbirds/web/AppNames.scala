@@ -17,17 +17,39 @@ object AppNames {
   private val names: RV[Map[String, String]] = RV(Map.empty)
   private var service: String = ""
 
-  /** 起動時にサービス自身の名前（slug. 例: "skea"）を決める. */
-  def init(slug: String): Unit = { service = slug }
+  /** タブの題名に入れているこのサービスの名前（最初は slug. サーバーが index.html に表示名を入れていればそれ）. */
+  private var shown: String = ""
+
+  /**
+   * 起動時にサービス自身の名前（slug. 例: "skea"）を決める. 各サービスの Main で、ScalactiveConfig.titleTemplate を決めた後に呼ぶ.
+   * サーバーが index.html の <title> を表示名にしていれば（Spa.indexPage）、読み込んだ直後からその名前で題名を作る.
+   */
+  def init(slug: String): Unit = {
+    service = slug
+    shown = slug
+    val t = dom.document.title.trim
+    if (t.nonEmpty && t != slug) retitle(t)
+  }
 
   /** /api/me の appNames を入れる. タブの題名も自身の表示名にする. */
   def set(m: Map[String, String]): Unit = {
     names := m
     Sso.set(m)
-    val s = selfOf(m)
-    ScalactiveConfig.titleTemplate = "%s | " + s
-    ScalactiveConfig.defaultTitle = Some(s)
-    if (service.nonEmpty && s != service) dom.document.title = dom.document.title.replace(service, s)
+    retitle(selfOf(m))
+  }
+
+  /**
+   * タブの題名（とブックマークの既定の名前）を、このサービスの表示名 name にする.
+   * sruru のように appNames を使わないサービスは、表示名が分かったときにこれだけを呼ぶ.
+   */
+  def retitle(name: String): Unit = {
+    val s = name.trim
+    if (s.nonEmpty) {
+      ScalactiveConfig.titleTemplate = "%s | " + s
+      ScalactiveConfig.defaultTitle = Some(s)
+      if (shown.nonEmpty && s != shown) dom.document.title = dom.document.title.replace(shown, s)
+      shown = s
+    }
   }
 
   private def selfOf(m: Map[String, String]): String =
