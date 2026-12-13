@@ -20,6 +20,15 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.26（JWS の方式の一覧と ML-DSA）
+
+- `Jose`・`JwsAlg` を足した。JWS の署名・検証と JWK の読み書きを 1 か所にまとめ、方式は `JwsAlg` の一覧から選ぶ（RS256/384/512・ES256/384/512・EdDSA・ML-DSA-44/65/87）。
+  - ML-DSA（FIPS 204. 量子耐性）は JOSE の下書き（draft-ietf-cose-dilithium）の形: alg `ML-DSA-65` など、JWK は `kty: AKP` と `pub`。
+  - JWK に `alg` があれば header の alg と一致を必須にした。一覧に無い方式・none は断る。
+- `Jws.verify` は公開鍵の方式を `Jose.verify` に任せる（HS* だけ自分で確かめる）。ML-DSA の id_token・知らせも確かめられる。
+- `OidcClient.logoutUri`: 2048 文字を超える id_token（ML-DSA など）は `id_token_hint` に入れず、`client_id` だけで知らせる。
+- `DevIdp`・`FakeIdp` で方式を選べる（`DEVIDP_ALG`・`new FakeIdp(alg = JwsAlg.MlDsa65)`）。
+
 ### v0.5.25（秘密の値の暗号化の v2）
 
 API の形が変わる（呼ぶ所を直す必要がある）。
@@ -668,6 +677,14 @@ sruru で無効にした・アクセスを許すグループから外した・�
 
 ログに出るコード: 本文の誤り `SBL-1006`（400）・確かめの失敗 `SBL-1007`（401）・handler の失敗や IdP の鍵を取れない `SBL-9401`（500。sruru が送り直す）、
 照らし合わせの問い合わせの失敗 `SBL-9402`（その回は何もしない）・1 人分の handler の失敗 `SBL-9403`（ほかの人は続ける）。
+
+### JWS の署名と検証（`Jose`・`JwsAlg`）
+
+- 方式は `JwsAlg` の一覧から選ぶ。相手が新しい方式（量子耐性のある ML-DSA など）に対応したら、`JwsAlg` に足すだけで署名・検証・JWK の読み書きが通る。
+- 署名: `Jose.sign(JwsAlg.MlDsa65, kid, privateKey, claims, typ = "JWT")`。鍵は `Jose.generate(alg)`、保存は `Jose.encodePrivate`・`decodePrivate(alg, s)`。
+- JWKS: `Jose.publicJwk(kid, alg, publicKey)`（`alg` を必ず入れる）。読むのは `Jose.publicKey(jwk)`。
+- 検証: `Jose.verify(jwt, jwks, allowed)`（中身の JSON を返す）。鍵は kty・alg・kid が合うものだけを使う。登録した証明書の鍵で確かめるなら `Jose.verifyWith(jwt, publicKey)`。
+- ML-DSA-65 の JWT は 5 KB ほど（署名 3309 B）。URL に入れない（`OidcClient.logoutUri` は自動で外す）。
 
 ## エラーコード
 

@@ -136,11 +136,17 @@ final class OidcClient private (cfg: OidcConfig,
   def logoutUri(idToken: Option[String], postLogout: String): IO[Option[Uri]] =
     discover.attempt.map(_.toOption.flatMap(_.endSessionEndpoint).map { e =>
       e.withQueryParams(Map("post_logout_redirect_uri" -> postLogout, "client_id" -> cfg.clientId) ++
-        idToken.map("id_token_hint" -> _))
+        idToken.filter(_.length <= OidcClient.MaxIdTokenHint).map("id_token_hint" -> _))
     })
 }
 
 object OidcClient {
+
+  /**
+   * URL に id_token_hint として入れる id_token の長さの上限. ML-DSA の id_token（5 KB ほど）は URL の上限を超えるおそれがあるので
+   * 入れず、client_id だけで知らせる（OIDC RP-Initiated Logout で認められている）.
+   */
+  val MaxIdTokenHint: Int = 2048
 
   /** JWKS を取り直す間隔の下限の既定. */
   val DefaultMinRefetch: FiniteDuration = 60.seconds
