@@ -20,6 +20,17 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.25（秘密の値の暗号化の v2）
+
+API の形が変わる（呼ぶ所を直す必要がある）。
+
+- `SecretBox` の `encrypt`・`decrypt` に、文脈（`SecretBox.context(表, 列, 行の鍵)`）を渡す。書くのは v2（HKDF・AAD・鍵の ID）で、v1 も読む。
+- `new SecretBox(secret, salt, previous)`: previous に前の secret（`SecretBox.previous(APP_SECRET_PREVIOUS)`）を渡すと、前の鍵の値も読める。
+- `SecretRewrap.run`: 起動のときに、平文の列を暗号化して移し（`Plain`）、前の形式・前の鍵の値を今の鍵の v2 に書き直す（`Column`. bytea も可）。
+- `SecretBox.hash`・`reveal`・`maskUrl`・`unmaskUrl`、`LinkClient.tokenContext` を足した。
+- `LinkClient` の integration_token は、文脈を付けて暗号化する（`SecretRewrap.IntegrationToken` で書き直す）。
+- APP_SECRET は `SecretBox.checkSecret`（32 文字以上）で確かめ、満たなければ起動しない。
+
 ### 次の版（v0.5.17 の次）
 
 - `NetGuard.Policy.of(true)` は「どこでも」ではなく `Allow.Private`（社内のネットワークは許し、loopback・link-local〈クラウドのメタデータ〉は断る）。
@@ -556,6 +567,24 @@ OidcLoginFlow.logoutRedirect(oidc, idToken, s"${cfg.publicUrl}/", fallback = "/"
 `StateCookie` の引数でサービスごとの今の値を渡します: `maxAge`（600 か 900）、`path`（既定 `/auth`）、`hashed`（Cookie には state の SHA-256 を入れる）、
 `clear`（`Never`・`OnSuccess`〈既定。`loggedIn` が 302 を返したとき〉・`Always`）、`checkWithoutCode`（code が無くても先に Cookie と照合する）。
 `Errors.respondLogged(code, logDetail, req, cause)` は、詳細をログにだけ出して、利用者には code の既定の文言を返します。
+
+### 秘密の値を DB に暗号化して持つ（`SecretBox`・`SecretRewrap`）
+
+- 作る: `new SecretBox(cfg.appSecret, "<サービス>-secret-box:", SecretBox.previous(sys.env.get("APP_SECRET_PREVIOUS")))`。
+  APP_SECRET は設定の読み取りで `SecretBox.checkSecret` を通す（32 文字未満は起動しない）。salt は変えない。
+- 書く・読む: `box.encrypt(値, SecretBox.context("webhook", "secret_enc", id))`・`box.decrypt(enc, 同じ文脈)`。
+  文脈は AAD になるので、別の行・列に写した暗号文は開けない。行の鍵は、あとから変わらない値（主キー）にする。
+- 書き直す: 起動のときに裏で `SecretRewrap.run(xa, lock, box)(columns, plains)`。JobLock で 1 台だけが動かす。
+  - `columns`: 暗号文の列（`SecretRewrap.Column("webhook", "secret_enc")`・`SecretRewrap.IntegrationToken`）。前の形式（v1・接頭辞なし）と
+    前の鍵の値を今の鍵の v2 に書き直す。空の文字列は飛ばす。bytea の列は `bytes = true`（v2 は文字列を UTF-8 で入れる）。
+  - `plains`: 前の版の平文の列（`SecretRewrap.Plain("share", "token", "token_enc", hash = Some("token_hash"), where = Some("kind = 'link'"))`）。
+    暗号文の列（とハッシュの列）に移して、平文の列を null にする。移した暗号文の列も書き直しの対象になる。
+  - 開けない値は残して SBL-9601 で出す。JSON の中にある暗号文などは、サービスの側で書き直す（`box.needsRewrite`・`box.rewrite`）。
+- 移している間の読み方: `box.reveal(暗号文の列, 平文の列, 文脈)`（暗号文が無ければ平文の値）。
+- URL が鍵の URL を返すとき: `SecretBox.maskUrl(url)` で伏せ、編集で送られてきた値は `SecretBox.unmaskUrl(送られた値, 今の値)` で戻す。
+- APP_SECRET を入れ替える: 新しい値を APP_SECRET に、前の値を APP_SECRET_PREVIOUS に入れて全ノードを起動し直す。
+  書き直しが済んだら（ログの `[secret-rewrap]`）、APP_SECRET_PREVIOUS を外す。
+- 値で引く秘密（公開リンクなど）は、引くための `SecretBox.hash(値)` と、表示し直すための暗号文を持つ。
 
 ### IdP で使えなくなった利用者を止める（サービスの組み込み方）
 

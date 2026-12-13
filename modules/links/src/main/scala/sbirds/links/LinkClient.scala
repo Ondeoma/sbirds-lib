@@ -78,7 +78,9 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
 
   def bearer(token: String): Authorization = Authorization(Credentials.Token(AuthScheme.Bearer, token))
 
-  def token(uid: UUID): IO[Option[String]] = store.token(uid, provider).map(_.flatMap(box.decrypt))
+  def token(uid: UUID): IO[Option[String]] = store.token(uid, provider).map(_.flatMap(box.decrypt(_, context(uid))))
+
+  private def context(uid: UUID): String = LinkClient.tokenContext(uid, provider)
 
   def connected(uid: UUID): IO[Boolean] = token(uid).map(_.isDefined)
 
@@ -115,7 +117,7 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
         if r.status.isSuccess then r.as[Json].map(_.hcursor.get[String]("access_token").toOption) else IO.pure(None)
       )
       .timeout(15.seconds).handleError(_ => None)
-      .flatMap(_.traverse(t => store.saveToken(uid, provider, box.encrypt(t))).map(_.isDefined))
+      .flatMap(_.traverse(t => store.saveToken(uid, provider, box.encrypt(t, context(uid)))).map(_.isDefined))
   }
 
   /** 連携をやめる（相手のトークンも失効させる. 相手に届かなくても、こちらでは消す）. */
@@ -137,4 +139,14 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
           else ok(r).map(Right(_))
         }.timeout(timeout).handleError(e => Left(LinkFailure.Unreachable(e)))
     }
+}
+
+object LinkClient {
+
+  /**
+   * integration_token.token_enc の暗号化の文脈（`integration_token.token_enc:<利用者>:<相手>`.
+   * SecretRewrap.IntegrationToken と同じ形）. サービスが integration_token を自分で読み書きするときも、これを使う.
+   */
+  def tokenContext(uid: UUID, provider: String): String =
+    SecretBox.context("integration_token", "token_enc", s"$uid:$provider")
 }
