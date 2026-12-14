@@ -19,32 +19,13 @@ import java.time.Instant
  */
 object OidcLoginFlow {
 
-  /** state の Cookie をいつ消すか. */
-  enum Clear {
-
-    /** 消さない（maxAge で切れる）. */
-    case Never
-
-    /** ログインできたとき（Host.loggedIn が 302 を返したとき）. */
-    case OnSuccess
-
-    /** Cookie と state が合った後は、結果によらず消す. */
-    case Always
-  }
-
   /**
    * state を入れる Cookie（HttpOnly・SameSite=Lax. IdP からの戻りはトップレベルの GET なので Lax でも送られる）.
-   *  - hashed: Cookie には state の SHA-256（16 進）を入れる
-   *  - checkWithoutCode: code が無くても、state があれば先に Cookie と照合する（false なら code と state の両方があるときだけ）
+   * Cookie には state の SHA-256（16 進）を入れる. callback では、code が無くても state があれば先に Cookie と照合し、
+   * 合った後は結果によらず Cookie を消す.
    */
-  final case class StateCookie(name: String,
-                               secure: Boolean,
-                               maxAge: Long = 600,
-                               path: String = "/auth",
-                               hashed: Boolean = false,
-                               clear: Clear = Clear.OnSuccess,
-                               checkWithoutCode: Boolean = false) {
-    private def encode(state: String): String = if hashed then Crypto.hex(Crypto.sha256(state)) else state
+  final case class StateCookie(name: String, secure: Boolean, maxAge: Long = 600, path: String = "/auth") {
+    private def encode(state: String): String = Crypto.hex(Crypto.sha256(state))
 
     def set(state: String): ResponseCookie = Cookies.httpOnly(name, encode(state), maxAge, secure, path)
 
@@ -172,25 +153,17 @@ object OidcLoginFlow {
     (h.idp, p("code"), p("state"), if h.idpErrorParam then p("error") else None) match {
       case (_, _, _, Some(e)) => h.failed(req, Failure.IdpError(e, p("error_description")))
       case (None, _, _, _) => h.failed(req, Failure.NotConfigured)
-      case (Some(_), code, Some(state), _)
-          if (code.isDefined || h.cookie.checkWithoutCode) && !h.cookie.matches(req, state) =>
-        h.failed(req, Failure.BrowserMismatch)
+      case (Some(_), _, Some(state), _) if !h.cookie.matches(req, state) => h.failed(req, Failure.BrowserMismatch)
       case (Some(idp), Some(code), Some(state), _) =>
-        val done = h.takeState(state).flatMap {
+        h.takeState(state).flatMap {
           case None => h.failed(req, Failure.Expired)
           case Some((verifier, nonce, back)) =>
             idp.authenticate(code, verifier, nonce, Instant.now()).attempt.flatMap {
               case Left(e: LoginDenied) => h.failed(req, Failure.Denied(e))
               case Left(e) => h.failed(req, Failure.Failed(e))
-              case Right(r) =>
-                h.loggedIn(req, r, back).map(res =>
-                  if h.cookie.clear == Clear.OnSuccess && res.status == Status.Found then
-                    res.addCookie(h.cookie.expired)
-                  else res
-                )
+              case Right(r) => h.loggedIn(req, r, back)
             }
-        }
-        if h.cookie.clear == Clear.Always then done.map(_.addCookie(h.cookie.expired)) else done
+        }.map(_.addCookie(h.cookie.expired))
       case _ => h.failed(req, Failure.ParamsMissing)
     }
   }

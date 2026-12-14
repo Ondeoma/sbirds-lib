@@ -294,6 +294,7 @@ class OAuthProviderSpec extends CatsEffectSuite {
       assertEquals(b._2.get("error"), Some("invalid_request"))
       assertEquals(c._2.get("error"), Some("unsupported_response_type"))
       assertEquals(d._2.get("error"), Some("invalid_scope"))
+      assertEquals(d._2.get("error_description"), Some(OAuthProvider.InvalidScopeDescription))
     }
   }
 
@@ -444,6 +445,8 @@ class OAuthProviderSpec extends CatsEffectSuite {
       dj <- d.as[Json]
       e <- token(f)()
       ej <- e.as[Json]
+      e2 <- token(f, "grant_type" -> "")()
+      e2j <- e2.as[Json]
       g <- token(f, "grant_type" -> "refresh_token", "refresh_token" -> "ref")()
       gj <- g.as[Json]
       h <- f.app.run(
@@ -457,6 +460,9 @@ class OAuthProviderSpec extends CatsEffectSuite {
       assertEquals(dj.hcursor.get[String]("error"), Right("unsupported_grant_type"))
       assertEquals(dj.hcursor.get[String]("error_description"), Right("grant_type は authorization_code です"))
       assertEquals(ej.hcursor.get[String]("error"), Right("invalid_request"))
+      assertEquals(ej.hcursor.get[String]("error_description"), Right(OAuthProvider.GrantTypeMissing))
+      // grant_type が空でも「無い」として invalid_request
+      assertEquals(e2j.hcursor.get[String]("error"), Right("invalid_request"))
       // refresh に対応していないサービスでは refresh_token も unsupported_grant_type
       assertEquals(gj.hcursor.get[String]("error"), Right("unsupported_grant_type"))
       assertEquals(h.status, Status.BadRequest)
@@ -512,18 +518,5 @@ class OAuthProviderSpec extends CatsEffectSuite {
       assertEquals(c.status, Status.Ok)
       assertEquals(rs, List("t1"))
     }
-  }
-
-  test("metadata: RFC 8414 の項目") {
-    OAuthProvider.metadata("https://svc.example/", List("read", "write"), refresh = true).orNotFound
-      .run(Request[IO](Method.GET, uri"/.well-known/oauth-authorization-server")).flatMap(_.as[Json]).map { j =>
-        assertEquals(j.hcursor.get[String]("issuer"), Right("https://svc.example"))
-        assertEquals(j.hcursor.get[String]("token_endpoint"), Right("https://svc.example/oauth/token"))
-        assertEquals(
-          j.hcursor.get[List[String]]("grant_types_supported"),
-          Right(List("authorization_code", "refresh_token"))
-        )
-        assertEquals(j.hcursor.get[List[String]]("code_challenge_methods_supported"), Right(List("S256")))
-      }
   }
 }

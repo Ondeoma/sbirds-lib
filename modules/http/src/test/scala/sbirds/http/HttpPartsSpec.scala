@@ -107,19 +107,18 @@ class HttpPartsSpec extends CatsEffectSuite {
       assertEquals(header(api, "Referrer-Policy"), Some("strict-origin-when-cross-origin"))
       assertEquals(header(api, "Strict-Transport-Security"), Some("max-age=31536000"))
       assertEquals(header(own, "Content-Security-Policy"), Some("default-src 'self'"))
-      assertEquals(header(own, "X-Frame-Options"), Some("DENY")) // 既定は上書き
+      assertEquals(header(own, "X-Frame-Options"), Some("SAMEORIGIN")) // 応答が付けたものは上書きしない
       assertEquals(nf.status, Status.NotFound)
       assertEquals(header(nf, "X-Content-Type-Options"), Some("nosniff"))
     }
   }
 
-  test("SecurityHeaders: http なら HSTS を付けない. keepExisting なら応答のヘッダーを残す") {
+  test("SecurityHeaders: http なら HSTS を付けない. 応答が付けたヘッダーは残す") {
     val p = SecurityHeaders.Policy(
       hsts = SecurityHeaders.hsts(false),
       referrer = Some("same-origin"),
       csp = Some(SecurityHeaders.FrameCsp),
-      extra = List("Permissions-Policy" -> "camera=()"),
-      keepExisting = true
+      extra = List("Permissions-Policy" -> "camera=()")
     )
     get(SecurityHeaders(p)(pages).orNotFound, "/own").map { own =>
       assertEquals(header(own, "Strict-Transport-Security"), None)
@@ -129,8 +128,8 @@ class HttpPartsSpec extends CatsEffectSuite {
     }
   }
 
-  test("SecurityHeaders: HTML だけに付ける設定と、要求ごとの切り替え") {
-    val html = SecurityHeaders.Policy(cspHtmlOnly = true, frameOptionsHtmlOnly = true)
+  test("SecurityHeaders: HTML 以外の応答にも付ける. 要求ごとの切り替え") {
+    val html = SecurityHeaders.Policy()
     val embed = SecurityHeaders.Policy(frameOptions = None, csp = Some("frame-ancestors *"))
     val app = SecurityHeaders.routesWith(req => if req.pathInfo.renderString == "/page" then embed else html)(pages)
     for {
@@ -138,8 +137,8 @@ class HttpPartsSpec extends CatsEffectSuite {
       page <- get(SecurityHeaders(html)(pages).orNotFound, "/page")
       emb <- get(app.orNotFound, "/page")
     } yield {
-      assertEquals(header(api, "Content-Security-Policy"), None)
-      assertEquals(header(api, "X-Frame-Options"), None)
+      assertEquals(header(api, "Content-Security-Policy"), Some(SecurityHeaders.StrictCsp))
+      assertEquals(header(api, "X-Frame-Options"), Some("DENY"))
       assertEquals(header(api, "X-Content-Type-Options"), Some("nosniff"))
       assertEquals(header(page, "X-Frame-Options"), Some("DENY"))
       assertEquals(header(page, "Content-Security-Policy"), Some(SecurityHeaders.StrictCsp))

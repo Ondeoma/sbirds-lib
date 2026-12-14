@@ -25,7 +25,9 @@ import java.util.UUID
  *
  * 決まっていること（サービスからは変えられない）:
  * 許可は Host.browserSession（Cookie のセッションだけを返すこと. API キーでは許可させない）、redirect_uri は完全一致、PKCE（S256）は必須、
- * コードは 1 回限り、クライアントの秘密は定数時間で比べる、フォームとして読めない本文は 500 にせずエラーの画面・invalid_request にする.
+ * コードは 1 回限り、クライアントの秘密は定数時間で比べる、フォームとして読めない本文は 500 にせずエラーの画面・invalid_request にする、
+ * ログインへの 302・redirect_uri への 302・失効の応答には Cache-Control: no-store を付ける、トークン・失効のフォームの空の値は「無い」として扱う
+ * （grant_type が空なら invalid_request）.
  * サービスごとの違い（同意の画面の文言・スコープ・発行するトークン・監査）は Host で差し込む.
  */
 final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] {
@@ -124,14 +126,12 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
           f.get("grant_type") match {
             case Some("authorization_code") => byCode(req, c, f)
             case Some("refresh_token") if host.refresh.isDefined => byRefresh(req, c, f)
-            case g =>
+            case None => failure(Status.BadRequest, "invalid_request", GrantTypeMissing)
+            case Some(_) =>
               val supported =
                 if host.refresh.isDefined then "grant_type は authorization_code か refresh_token です"
                 else "grant_type は authorization_code です"
-              g match {
-                case None => failure(Status.BadRequest, "invalid_request", st.grantTypeMissing.getOrElse(supported))
-                case Some(_) => failure(Status.BadRequest, "unsupported_grant_type", supported)
-              }
+              failure(Status.BadRequest, "unsupported_grant_type", supported)
           }
         }
     }
@@ -149,7 +149,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
     }
 
   private def byRefresh(req: Request[IO], c: OAuthClient, f: Map[String, String]): IO[Response[IO]] =
-    (host.refresh, f.get("refresh_token").filter(_.nonEmpty)) match {
+    (host.refresh, f.get("refresh_token")) match {
       case (Some(refresh), Some(rt)) =>
         refresh(req, c, rt, f).flatMap(_.fold(e => failure(e.status, e.error, e.description), tokenResponse))
       case _ => failure(Status.BadRequest, "invalid_request", "refresh_token を指定してください")
@@ -159,7 +159,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
     basicClient(req).flatMap {
       case None => invalidClient
       case Some(c) => form(req)(f =>
-          f.get("token").filter(_.nonEmpty).traverse_(t => host.revoke(req, c, t)) *> Ok(Json.obj())
+          f.get("token").traverse_(t => host.revoke(req, c, t)) *> Ok(Json.obj())
             .map(_.putHeaders("Cache-Control" -> "no-store"))
         )
     }
@@ -204,7 +204,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
               case None => Left(back(
                   c.redirectUri,
                   "error" -> Some("invalid_scope"),
-                  "error_description" -> st.invalidScopeDescription,
+                  "error_description" -> Some(InvalidScopeDescription),
                   "state" -> state
                 ))
               case Some(sc) => Right(Valid(c, state, p("code_challenge").get, sc))
@@ -228,11 +228,12 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
     req.headers.get[Authorization].collect { case Authorization(BasicCredentials(id, secret)) => (id, secret) }
       .flatTraverse((id, secret) => host.client(id).map(_.filter(c => host.secretMatches(c, secret))))
 
+  /** トークン・失効のフォーム（空の値は「無い」として扱う）. */
   private def form(req: Request[IO])(f: Map[String, String] => IO[Response[IO]]): IO[Response[IO]] =
     host.limit(req).as[UrlForm].attempt.flatMap {
       case Left(_) => failure(Status.BadRequest, "invalid_request", "application/x-www-form-urlencoded で送ってください")
       case Right(u) =>
-        f(u.values.toList.flatMap((k, vs) => st.formValue(vs.headOption.getOrElse("")).map(k -> _)).toMap)
+        f(u.values.toList.flatMap((k, vs) => vs.headOption.filter(_.nonEmpty).map(k -> _)).toMap)
     }
 
   private def tokenResponse(t: Token): IO[Response[IO]] =
@@ -274,11 +275,7 @@ object OAuthProvider {
    * サービスごとの設定.
    *  - service: サービスの名前（CSRF の Cookie の名前 `<service>_oauth_csrf`・Basic の realm・画面の題とロゴ）
    *  - accent・extraCss: 既定の画面（page）の色と、足す CSS
-   *  - loginRedirectNoStore・backNoStore・revokeNoStore: 使わない（互換のために残している. その応答には常に Cache-Control: no-store を付ける）
    *  - csrf: Some なら、許可・拒否の POST で Csrf.fromOwnScreen も確かめる（全体に Csrf.routes を掛けていないサービスは渡すとよい）
-   *  - invalidScopeDescription: invalid_scope で戻すときの error_description
-   *  - grantTypeMissing: grant_type が無いときの文言（省くと、使える grant_type の一覧の文言）
-   *  - formValue: トークン・失効のフォームの値の扱い（None を返した項目は「無い」として扱う. 既定はそのまま）
    *  - unreadableForm・loginExpired・csrfExpired: エラーの画面の文言
    */
   final case class Settings(service: String,
@@ -287,12 +284,6 @@ object OAuthProvider {
                             accent: String = "#2563eb",
                             extraCss: String = "",
                             loginPath: String = "/auth/login",
-                            loginRedirectNoStore: Boolean = false,
-                            backNoStore: Boolean = false,
-                            revokeNoStore: Boolean = false,
-                            invalidScopeDescription: Option[String] = None,
-                            grantTypeMissing: Option[String] = None,
-                            formValue: String => Option[String] = Some(_),
                             unreadableForm: String = "送られた内容が読めません。連携元の画面からやり直してください",
                             loginExpired: String = "ログインが切れました。連携元の画面からやり直してください",
                             csrfExpired: String = "画面の有効期限が切れました。連携元の画面からやり直してください",
@@ -349,6 +340,12 @@ object OAuthProvider {
     /** トークンの失効（そのクライアントが発行を受けたものだけ. なければ何もしない）. */
     def revoke(req: Request[IO], c: OAuthClient, token: String): IO[Unit]
   }
+
+  /** invalid_scope で戻すときの error_description. */
+  val InvalidScopeDescription: String = "このクライアントに許していないスコープです"
+
+  /** grant_type が無い・空のときの error_description. */
+  val GrantTypeMissing: String = "grant_type を指定してください"
 
   /** 許可の画面の hidden に引き継ぐパラメータ. */
   val HiddenParams: List[String] =
@@ -415,28 +412,4 @@ object OAuthProvider {
       "X-Frame-Options" -> "DENY",
       "Content-Security-Policy" -> csp
     )
-
-  /**
-   * 認可サーバーのメタデータ（RFC 8414. `GET /.well-known/oauth-authorization-server`）. 要るサービスだけ足す.
-   * issuer は公開 URL（末尾の / なし）.
-   */
-  def metadata(issuer: String, scopes: List[String], refresh: Boolean = false): HttpRoutes[IO] = {
-    val base = issuer.stripSuffix("/")
-    val json = Json.obj(
-      "issuer" -> base.asJson,
-      "authorization_endpoint" -> s"$base/oauth/authorize".asJson,
-      "token_endpoint" -> s"$base/oauth/token".asJson,
-      "revocation_endpoint" -> s"$base/oauth/revoke".asJson,
-      "response_types_supported" -> List("code").asJson,
-      "grant_types_supported" -> (List("authorization_code") ++ Option.when(refresh)("refresh_token")).asJson,
-      "code_challenge_methods_supported" -> List("S256").asJson,
-      "token_endpoint_auth_methods_supported" -> List("client_secret_basic").asJson,
-      "revocation_endpoint_auth_methods_supported" -> List("client_secret_basic").asJson,
-      "scopes_supported" -> scopes.asJson
-    )
-    HttpRoutes.of[IO] {
-      case req if req.method == Method.GET && req.pathInfo.renderString == "/.well-known/oauth-authorization-server" =>
-        IO.pure(Response[IO](Status.Ok).withEntity(json).putHeaders("Cache-Control" -> "public, max-age=3600"))
-    }
-  }
 }

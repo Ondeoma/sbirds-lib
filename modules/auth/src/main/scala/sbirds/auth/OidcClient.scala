@@ -22,27 +22,31 @@ final class OidcClient private (cfg: OidcConfig,
 
   def discover: IO[ProviderMetadata] = meta.get.flatMap {
     case Some(m) => IO.pure(m)
-    case None =>
-      val url = Uri.unsafeFromString(cfg.issuer.stripSuffix("/") + "/.well-known/openid-configuration")
-      http.expect[Json](url).flatMap { j =>
-        val c = j.hcursor
-        def uri(name: String) = c.get[String](name).toOption.flatMap(s => Uri.fromString(s).toOption)
-        val res = for {
-          iss <- c.get[String]("issuer").leftMap(_ => "discovery: missing issuer")
-          auth <- uri("authorization_endpoint").toRight("discovery: missing authorization_endpoint")
-          tok <- uri("token_endpoint").toRight("discovery: missing token_endpoint")
-          _ <-
-            Either.cond(iss.stripSuffix("/") == cfg.issuer.stripSuffix("/"), (), s"discovery: issuer mismatch ($iss)")
-        } yield ProviderMetadata(
-          iss,
-          auth,
-          tok,
-          uri("jwks_uri"),
-          uri("end_session_endpoint"),
-          c.get[List[String]]("id_token_signing_alg_values_supported").getOrElse(Nil).toSet
-        )
-        IO.fromEither(res.leftMap(new RuntimeException(_))).flatTap(m => meta.set(Some(m)))
-      }
+    case None => fetchMeta
+  }
+
+  /** discovery を取って meta に入れる. */
+  private def fetchMeta: IO[ProviderMetadata] = {
+    val url = Uri.unsafeFromString(cfg.issuer.stripSuffix("/") + "/.well-known/openid-configuration")
+    http.expect[Json](url).flatMap { j =>
+      val c = j.hcursor
+      def uri(name: String) = c.get[String](name).toOption.flatMap(s => Uri.fromString(s).toOption)
+      val res = for {
+        iss <- c.get[String]("issuer").leftMap(_ => "discovery: missing issuer")
+        auth <- uri("authorization_endpoint").toRight("discovery: missing authorization_endpoint")
+        tok <- uri("token_endpoint").toRight("discovery: missing token_endpoint")
+        _ <-
+          Either.cond(iss.stripSuffix("/") == cfg.issuer.stripSuffix("/"), (), s"discovery: issuer mismatch ($iss)")
+      } yield ProviderMetadata(
+        iss,
+        auth,
+        tok,
+        uri("jwks_uri"),
+        uri("end_session_endpoint"),
+        c.get[List[String]]("id_token_signing_alg_values_supported").getOrElse(Nil).toSet
+      )
+      IO.fromEither(res.leftMap(new RuntimeException(_))).flatTap(m => meta.set(Some(m)))
+    }
   }
 
   private def fetchKeys(m: ProviderMetadata): IO[List[Json]] =
@@ -54,17 +58,23 @@ final class OidcClient private (cfg: OidcConfig,
   /**
    * JWKS を取り直す. 前に取ってから minRefetch の間は取らず、手元の鍵を返す
    * （偽の kid の JWT を送り続けて、IdP に JWKS を取らせ続ける踏み台にさせないため. 鍵の入れ替えも minRefetch 待てば通る）.
+   * rediscover なら discovery も取り直す（IdP が新しい署名の方式を出し始めたとき、再起動せずに受け入れるため.
+   * 取れなければ手元の設定のまま）. 返すのは、使う設定と鍵.
    */
-  private def refreshKeys(m: ProviderMetadata): IO[List[Json]] =
+  private def refresh(m: ProviderMetadata, rediscover: Boolean): IO[(ProviderMetadata, List[Json])] =
     IO.monotonic.flatMap { now =>
       lastFetch.modify { last =>
         if last.forall(t => now - t >= minRefetch) then (Some(now), true) else (last, false)
       }
-    }.flatMap(due => if due then fetchKeys(m) else keys.get)
+    }.flatMap { due =>
+      if !due then (meta.get.map(_.getOrElse(m)), keys.get).tupled // ほかの要求が取り直していれば、その結果を使う
+      else
+        (if rediscover then fetchMeta.handleError(_ => m) else IO.pure(m)).flatMap(m2 => fetchKeys(m2).tupleLeft(m2))
+    }
 
   /**
-   * IdP の鍵（JWKS）で署名を確かめる. 鍵が見つからなければ JWKS を取り直してもう一度（IdP の鍵の入れ替え.
-   * 取り直しは minRefetch に 1 回まで）.
+   * IdP の鍵（JWKS）で署名を確かめる. 合わなければ discovery と JWKS を取り直してもう一度（IdP の鍵の入れ替え・
+   * 署名の方式の追加. 取り直しは minRefetch に 1 回まで）.
    * 署名が合わなければ Left. IdP の設定・鍵を取れないとき（通信の失敗）は例外.
    * ID トークンのほか、IdP が同じ鍵で署名する JWT（利用者の変更の知らせ `UserEvents`）にも使う.
    */
@@ -72,13 +82,13 @@ final class OidcClient private (cfg: OidcConfig,
     discover.flatMap(checkSignature(_, jwt))
 
   private def checkSignature(m: ProviderMetadata, jwt: String): IO[Either[String, Unit]] =
-    keys.get.flatMap(ks => if ks.isEmpty then refreshKeys(m) else IO.pure(ks)).flatMap { ks =>
+    keys.get.flatMap(ks => if ks.isEmpty then refresh(m, rediscover = false).map(_._2) else IO.pure(ks)).flatMap { ks =>
       Jws.verify(jwt, ks, cfg.clientSecret, m.idTokenAlgs) match {
         case r @ Right(_) => IO.pure(r)
         case l @ Left(_) =>
-          refreshKeys(m).map { ks2 =>
-            // 取り直さなかった（間隔の内）なら、同じ鍵なので確かめ直さない
-            if ks2 eq ks then l else Jws.verify(jwt, ks2, cfg.clientSecret, m.idTokenAlgs)
+          refresh(m, rediscover = true).map { (m2, ks2) =>
+            // 取り直さなかった（間隔の内）なら、同じ設定・鍵なので確かめ直さない
+            if (ks2 eq ks) && (m2 eq m) then l else Jws.verify(jwt, ks2, cfg.clientSecret, m2.idTokenAlgs)
           }
       }
     }
@@ -148,10 +158,10 @@ object OidcClient {
    */
   val MaxIdTokenHint: Int = 2048
 
-  /** JWKS を取り直す間隔の下限の既定. */
+  /** discovery・JWKS を取り直す間隔の下限の既定. */
   val DefaultMinRefetch: FiniteDuration = 60.seconds
 
-  /** minRefetch: JWKS を取り直す間隔の下限（鍵が見つからない JWT が続いても、この間に 1 回しか取らない）. */
+  /** minRefetch: discovery・JWKS を取り直す間隔の下限（署名が合わない JWT が続いても、この間に 1 回しか取らない）. */
   def create(cfg: OidcConfig, http: Client[IO], minRefetch: FiniteDuration = DefaultMinRefetch): IO[OidcClient] =
     (
       Ref.of[IO, Option[ProviderMetadata]](None),

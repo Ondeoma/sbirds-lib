@@ -24,18 +24,12 @@ trait RouteHelpers extends Http4sDsl[IO] {
   protected def bodyInvalid: ErrorCode
 
   /**
-   * 本文の読み取りの途中で投げられた AppError（BodyLimit の「大きすぎる」など）を、そのコードの応答にするか.
-   * false なら、ほかの読み取りの失敗と同じく bodyInvalid にする.
-   */
-  protected def bodyKeepsAppError: Boolean = true
-
-  /**
    * 本文（JSON）を読む. 読めなければ bodyInvalid の応答. 利用者には読めなかった項目の場所（.title など）だけを返し、
-   * パーサーの文言はログにだけ出す（cause）.
+   * パーサーの文言はログにだけ出す（cause）. 読み取りの途中で投げられた AppError（BodyLimit の「大きすぎる」など）は、そのコードの応答にする.
    */
   protected def body[A: Decoder](req: Request[IO])(f: A => IO[Response[IO]]): IO[Response[IO]] =
     req.as[A].attempt.flatMap {
-      case Left(e: AppError) if bodyKeepsAppError => Errors.respond(e)
+      case Left(e: AppError) => Errors.respond(e)
       case Left(e) =>
         Errors.respond(AppError(bodyInvalid, Some(s"リクエストの内容が正しくありません: ${RouteHelpers.where(e)}"), Some(e)))
       case Right(b) => f(b)

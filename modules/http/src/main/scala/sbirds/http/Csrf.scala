@@ -25,9 +25,8 @@ import sbirds.shared.{AppError, ErrorCode, LibErrorCode, LocalHost}
  */
 object Csrf {
 
-  /** 状態を変えない要求のメソッド（既定）. OPTIONS も確かめないサービスは SafeWithOptions を渡す. */
+  /** 状態を変えない要求のメソッド（確かめない）. OPTIONS は確かめる側に入る. */
   val Safe: Set[Method] = Set(Method.GET, Method.HEAD)
-  val SafeWithOptions: Set[Method] = Safe + Method.OPTIONS
 
   /**
    * 確かめ方. 既定（`Policy(publicUrl)`）がいちばん厳しく、ほかの引数は確かめ方を緩める向きの切り替え.
@@ -37,17 +36,14 @@ object Csrf {
    * @param devLocalhost   開発中（DEV_LOGIN）だけ true: http://localhost・http://127.0.0.1（ポートは何でも）の Origin・Referer も自分の画面として扱う.
    * @param hostFallback   Origin が「自分のオリジンと同じスキーム + 要求の Host ヘッダー」なら自分の画面として扱う（PUBLIC_URL と違う名前で開かれる構成）.
    * @param trustFetchSite Sec-Fetch-Site が same-origin・none なら、Origin・Referer を照合しない.
-   * @param safeMethods    確かめないメソッド.
-   * @param allowHeaderless Cookie の付いた要求に Origin・Referer・Sec-Fetch-Site が1つも無くても通す（既定は断る.
-   *                       Cookie の無い要求〈curl などブラウザ以外〉は、この設定によらず通す）.
+   * 確かめないメソッドは Safe（GET・HEAD）に決まっている. Cookie の付いた要求に Origin・Referer・Sec-Fetch-Site が1つも無ければ断る
+   * （Cookie の無い要求〈curl などブラウザ以外〉は通す）.
    */
   final case class Policy(origin: Option[String],
                           header: Option[String] = None,
                           devLocalhost: Boolean = false,
                           hostFallback: Boolean = false,
-                          trustFetchSite: Boolean = false,
-                          safeMethods: Set[Method] = Safe,
-                          allowHeaderless: Boolean = false) {
+                          trustFetchSite: Boolean = false) {
     private[http] val own: Option[String] = origin.map(u => originOf(u).getOrElse(u.trim.toLowerCase))
     private[http] val headerName: Option[CIString] = header.map(CIString(_))
     def withHeader(name: String): Policy = copy(header = Some(name))
@@ -61,8 +57,7 @@ object Csrf {
     def apply(publicUrl: String, devLocalhost: Boolean): Policy = Policy(Some(publicUrl), devLocalhost = devLocalhost)
 
     /** 専用のヘッダーだけを確かめる（オリジンは照合しない）. */
-    def headerOnly(name: String, safeMethods: Set[Method] = Safe): Policy =
-      Policy(None, header = Some(name), safeMethods = safeMethods)
+    def headerOnly(name: String): Policy = Policy(None, header = Some(name))
   }
 
   /** URL・Origin の値のオリジン（小文字の scheme://host[:port]）. 読めなければ None（"null" も None）. */
@@ -83,7 +78,7 @@ object Csrf {
     req.headers.get(CIString(name)).map(_.head.value.trim)
 
   /** 状態を変えない要求か（確かめなくてよい）. */
-  def safe(req: Request[IO], policy: Policy): Boolean = policy.safeMethods.contains(req.method)
+  def safe(req: Request[IO]): Boolean = Safe.contains(req.method)
 
   /**
    * 自分の画面から送られた要求か（メソッドは見ない. ログインしていない人の更新〈ログアウト・開発用のログインなど〉にも使える）.
@@ -91,7 +86,7 @@ object Csrf {
    *  - オリジンを照合するなら:
    *    - Sec-Fetch-Site があれば same-origin か none であること（same-site・cross-site は断る）.
    *    - Origin があれば自分のオリジンであること（"null" は別のサイトとして扱う）. なければ Referer を同じように確かめる.
-   *    - どれもなければ、Cookie の無い要求はブラウザ以外（curl など）とみなして通し、Cookie のある要求は断る（allowHeaderless なら通す）.
+   *    - どれもなければ、Cookie の無い要求はブラウザ以外（curl など）とみなして通し、Cookie のある要求は断る.
    */
   def fromOwnScreen(req: Request[IO], policy: Policy): Boolean =
     policy.headerName.forall(h => req.headers.get(h).isDefined) && policy.own.forall(sameOrigin(req, policy, _))
@@ -112,12 +107,12 @@ object Csrf {
         case (Some(o), _) => mine(o)
         case (None, Some(r)) => mine(r)
         case (None, None) =>
-          site.isDefined || policy.allowHeaderless || req.headers.get(CIString("Cookie")).isEmpty
+          site.isDefined || req.headers.get(CIString("Cookie")).isEmpty
       }
   }
 
   /** 断るべき要求か（状態を変えるメソッドで、自分の画面からではない）. */
-  def foreign(req: Request[IO], policy: Policy): Boolean = !safe(req, policy) && !fromOwnScreen(req, policy)
+  def foreign(req: Request[IO], policy: Policy): Boolean = !safe(req) && !fromOwnScreen(req, policy)
 
   /**
    * Authorization: Bearer がなく、セッションの Cookie がある要求か（routes の applies に渡す）.
@@ -142,9 +137,4 @@ object Csrf {
         OptionT.liftF(Errors.respond(AppError(code), Some(req)))
       else routes(req)
     }
-
-  /** 1つの要求を確かめてから f を動かす（認証の中・個別のルートで使う）. */
-  def guard(req: Request[IO], policy: Policy, code: ErrorCode = LibErrorCode.CrossSite)(
-    f: => IO[Response[IO]]): IO[Response[IO]] =
-    if foreign(req, policy) then Errors.respond(AppError(code), Some(req)) else f
 }

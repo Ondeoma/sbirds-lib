@@ -20,6 +20,37 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.27（移す前の挙動を保つための切り替えを消す）
+
+API の形が変わる（下の引数を渡しているサービスは、その引数を外す）。どれも一番厳しい値に揃えた。
+
+- 消した引数・メンバー（挙動は変わらない）:
+  - `OAuthProvider.Settings` の `loginRedirectNoStore`・`backNoStore`・`revokeNoStore`（前から読んでいない。その応答には常に `Cache-Control: no-store`）。
+  - `Csrf.Policy.allowHeaderless`（Cookie の付いた要求に Origin・Referer・Sec-Fetch-Site が 1 つも無ければ断る）。
+  - `PushStore` の `keepOwner`（別のユーザーの端末は常に上書きしない）。
+  - 使われていなかった `Csrf.guard`・`Errors.handleRoutes`・`OAuthProvider.metadata`。
+  - `Csrf.Policy.safeMethods`・`Csrf.SafeWithOptions`・`Csrf.Policy.headerOnly` の第 2 引数（確かめないのは GET・HEAD だけ。`Csrf.safe(req)` は Policy を取らない）。
+- 消した引数・メンバー（応答の細部が変わる）:
+  - `RouteHelpers.bodyKeepsAppError`（常に true）。本文の読み取りの途中の `AppError` はそのコードの応答になる
+    （例: chunked などで `BodyLimit` の上限を超えたとき、`bodyInvalid` の 400 ではなく 413）。
+  - `OAuthProvider.Settings` の `formValue`（トークン・失効のフォームの空の値は「無い」として扱う。前後の空白は削らない）。
+    `grant_type` が空なら `unsupported_grant_type` ではなく `invalid_request`。
+  - `OAuthProvider.Settings` の `invalidScopeDescription`・`grantTypeMissing`（文言を `OAuthProvider.InvalidScopeDescription`
+    「このクライアントに許していないスコープです」・`OAuthProvider.GrantTypeMissing`「grant_type を指定してください」に決めた。
+    invalid_scope の戻りには常に error_description が付く）。
+  - `OidcLoginFlow.StateCookie` の `hashed`・`clear`・`checkWithoutCode` と `OidcLoginFlow.Clear`（Cookie には state の SHA-256 を入れる・
+    code が無くても先に Cookie と照合する・照合できた後は結果によらず Cookie を消す）。更新の途中のログイン（前の版が state そのものを入れた Cookie）はやり直しになる。
+  - `SecurityHeaders.Policy` の `keepExisting`（常に true。ルートが自分で付けたヘッダーは上書きしない）・`cspHtmlOnly`・`frameOptionsHtmlOnly`
+    （常に false。HTML 以外の応答にも CSP・X-Frame-Options を付ける）。
+  - `PushRoutes` の `deviceLimit`（端末の数で断らず、`PushStore` の `maxPerUser`〈既定 20 台〉で古いものから消す）。
+- そのほかの変更:
+  - `OidcClient`: 署名が合わないときは、JWKS と一緒に discovery も取り直す（取り直しは今までどおり `minRefetch` に 1 回まで）。
+    IdP が新しい署名の方式（`id_token_signing_alg_values_supported`）を出し始めても、各サービスを再起動しなくてよい。
+  - `PushStore`: 2 つ目の引数に `Option[SecretBox]` を取り、VAPID の秘密鍵を暗号化して持つ（前の版の平文は起動のときに書き直す）。
+    鍵が決まっていない（開発用の乱数の鍵など）なら `None` を渡す（平文のまま）。
+  - `IceConfig`: 既定の STUN を空にした（外部の公開 STUN に参加者の IP を渡さない）。本番は `ICE_SERVERS`・`TURN_URLS` で自前のものを渡す。
+    無いときは `warning` を起動のときに出す。
+
 ### v0.5.26（JWS の方式の一覧と ML-DSA）
 
 - `Jose`・`JwsAlg` を足した。JWS の署名・検証と JWK の読み書きを 1 か所にまとめ、方式は `JwsAlg` の一覧から選ぶ（RS256/384/512・ES256/384/512・EdDSA・ML-DSA-44/65/87）。
@@ -46,12 +77,12 @@ API の形が変わる（呼ぶ所を直す必要がある）。
   手元（localhost）の相手へ送る試験・開発は、`Policy.allowList(List("127.0.0.1"), Allow.Private)` のように名指しするか、`Policy.allowAll` を明示する。
 - `NetAddress`: IPv6 は `2000::/3` だけを外のアドレスにした（未割り当て・文書用の `2001:db8::/32` は Local）。SIIT の `::ffff:0:a.b.c.d` も中の IPv4 で判定する。
 - `Csrf`: `cookieAuth` は Bearer 以外の Authorization（Basic など）でも確かめる。Origin・Referer・Sec-Fetch-Site が 1 つも無い要求は、
-  Cookie が付いていれば断る（`Policy.allowHeaderless = true` で前の挙動）。`hostFallback` はスキームも比べる。`devLocalhost` は `[::1]`・`*.localhost` も通す。
+  Cookie が付いていれば断る。`hostFallback` はスキームも比べる。`devLocalhost` は `[::1]`・`*.localhost` も通す。
 - `OAuthProvider`: https では CSRF の Cookie を `__Host-<service>_oauth_csrf`（Path=/）にした（http の開発では前の名前）。
-  ログインへの 302・redirect_uri への 302・失効の応答に、常に `Cache-Control: no-store` を付ける（`loginRedirectNoStore`・`backNoStore`・`revokeNoStore` は使わない。互換のために残している）。
+  ログインへの 302・redirect_uri への 302・失効の応答に、常に `Cache-Control: no-store` を付ける。
   `Host.limit` の既定は本文を 64KB まで（`OAuthProvider.MaxFormBytes`）。`Settings.csrf` に `Csrf.Policy` を渡すと、許可・拒否の POST でオリジンも確かめる。
 - `McpServer.Settings.maxBodyBytes` の既定は 1MB（`McpServer.DefaultMaxBodyBytes`。None で前の挙動）。
-- `PushStore` の既定は `keepOwner = true`・`maxPerUser = Some(20)`（前の挙動は `new PushStore(xa, keepOwner = false, maxPerUser = None)`）。
+- `PushStore` は別のユーザーの端末を上書きしない。`maxPerUser` の既定は `Some(20)`（前の挙動は `maxPerUser = None`）。
   `PushService.send` は 1 人の端末へ 4 台ずつ並行して送る。失敗は `SBL-9301`・`SBL-9302` でログに出る。
 - `HttpTelemetry` の利用者の IP（`client.address`）の既定は接続元だけ。プロキシの後ろでは `HttpTelemetry(app, traced, HttpTelemetry.trustedClientIp(proxies))`
   のように、`RateLimit` と同じ信じるプロキシの一覧を渡す（見方は `sbirds.observe.ClientIp` に 1 つにした）。
@@ -174,13 +205,11 @@ final class PushRoutes(store: PushStore, push: PushService, protected val sessio
     def body[A: Decoder](req: Request[IO])(f: A => IO[Response[IO]]) = self.body[A](req)(f)
   }
   val routes = new sbirds.push.PushRoutes(store, push, host,
-    notAllowed = ErrorCode.PushServiceNotAllowed, invalid = ErrorCode.PushSubscriptionInvalid,
-    deviceLimit = Some(20 -> ErrorCode.PushDeviceLimit)   // 端末の数で断るサービスだけ（skakapo・skotare）
-  ).routes
+    notAllowed = ErrorCode.PushServiceNotAllowed, invalid = ErrorCode.PushSubscriptionInvalid).routes
 }
 ```
 
-「別のユーザーの端末を上書きしない」（`keepOwner`。既定 true）と「古いものから消す」（`maxPerUser`。既定 20 台）は `PushStore` の引数です。
+「別のユーザーの端末を上書きしない」（変えられない）と「古いものから消す」（`maxPerUser`。既定 20 台）は `PushStore` が受け持ちます。
 2 つ目の引数は、lib の `PushService` か、VAPID の公開鍵の文字列です（自前の送信の仕組みを持つ skorimako は `push.publicKey` を渡す）。
 
 ### 観測のリソース（版・環境。`sbirds.observe.Telemetry`）
@@ -270,14 +299,15 @@ Health.routes(Database.ping(xa))                                             // 
 ### セキュリティのヘッダーと本文の上限（`SecurityHeaders`・`BodyLimit`）
 
 既定（`Policy()`）は nosniff・`X-Frame-Options: DENY`・`Referrer-Policy: strict-origin-when-cross-origin` を付け、応答に CSP が無ければ
-何も読み込ませない CSP（`StrictCsp`）を付けます。サービスごとの今の値は引数で渡します。
+何も読み込ませない CSP（`StrictCsp`）を付けます。ルートが自分で付けたヘッダー（より厳しい CSP・X-Frame-Options など）は上書きしません。
+HTML 以外の応答にも付けます。サービスごとの今の値は引数で渡します。
 
 ```scala
 // skakapo・skotare・skuaka
 SecurityHeaders.app(SecurityHeaders.Policy(hsts = SecurityHeaders.hsts(cfg.api.cookieSecure)))(httpApp)
-// 応答が付けたヘッダーを残す・値が違うサービス（stui の例）
+// 値が違うサービス（stui の例）
 SecurityHeaders(SecurityHeaders.Policy(hsts = SecurityHeaders.hsts(https), referrer = Some("same-origin"),
-  csp = Some(SecurityHeaders.FrameCsp), keepExisting = true))(routes)
+  csp = Some(SecurityHeaders.FrameCsp)))(routes)
 // 要求ごとに変える（smohua の埋め込み用の /f/…）
 SecurityHeaders.routesWith(req => if embeddable(req) then embedPolicy else policy)(routes)
 
@@ -349,6 +379,7 @@ NetAddress.isInternal(ip)                                      // 判定表だ�
 
 Cookie のセッションで状態を変える要求が、自分の画面から送られたものかを確かめます。確かめ方は `Csrf.Policy` で選びます。
 既定（`Policy(publicUrl)`）がいちばん厳しく、ほかの引数は確かめ方を緩める向きの切り替えです。
+確かめないのは GET・HEAD だけです（OPTIONS も確かめる）。
 
 | 引数 | 既定 | 意味 |
 |---|---|---|
@@ -357,14 +388,12 @@ Cookie のセッションで状態を変える要求が、自分の画面から�
 | `devLocalhost` | false | 開発中（DEV_LOGIN）だけ true: http の手元のホスト（localhost・127.0.0.1・[::1]・*.localhost。ポートは何でも）も自分の画面として扱う |
 | `hostFallback` | false | Origin が「自分のオリジンと同じスキーム + 要求の Host ヘッダー」なら通す |
 | `trustFetchSite` | false | Sec-Fetch-Site が same-origin・none なら Origin・Referer を照合しない |
-| `allowHeaderless` | false | Cookie の付いた要求に Origin・Referer・Sec-Fetch-Site が 1 つも無くても通す |
-| `safeMethods` | `Csrf.Safe`（GET・HEAD） | 確かめないメソッド。OPTIONS も確かめないサービスは `Csrf.SafeWithOptions` |
 
 「どの要求を確かめるか」（Cookie のセッションのときだけ・Bearer でなければいつも、など）は認証の作りで決まるので、各サービスが決めます。
 
 ```scala
 // オリジンの照合を全体に掛ける（Bearer の Authorization がなく、セッションの Cookie がある更新系だけ. stui・skorimako）
-val csrf = Csrf.Policy(cfg.publicUrl, devLocalhost = cfg.devLogin).copy(safeMethods = Csrf.SafeWithOptions)
+val csrf = Csrf.Policy(cfg.publicUrl, devLocalhost = cfg.devLogin)
 Csrf.routes(csrf, Csrf.cookieAuth(cfg.cookieName), ErrorCode.CrossSiteRequest, skip = req => isIngest(req))(routes)
 // 認証の中で確かめる（skea・skawau）
 if s.isSession && Csrf.foreign(req, csrf) then err(ErrorCode.CrossSiteRequest) else f(s)
@@ -469,7 +498,9 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 
 `OAuthProvider` は `/oauth/authorize`（GET・POST）・`/oauth/token`・`/oauth/revoke` を持ちます。次のことは lib が決めていて、サービスからは変えられません:
 許可は画面のログイン（Cookie のセッション）だけ、redirect_uri は完全一致、PKCE（S256）は必須、コードは 1 回限り、クライアントの秘密は定数時間で比べる、
-フォームとして読めない本文は 500 にせずエラーの画面（トークン・失効では `invalid_request`）。
+フォームとして読めない本文は 500 にせずエラーの画面（トークン・失効では `invalid_request`）、
+トークン・失効のフォームの空の値は「無い」として扱う（`grant_type` が空なら `invalid_request`）、ログインへの 302・redirect_uri への 302・失効の応答は `no-store`、
+invalid_scope の `error_description`（`OAuthProvider.InvalidScopeDescription`）と grant_type が無いときの文言（`OAuthProvider.GrantTypeMissing`）。
 サービスごとの違いは `OAuthProvider.Host[S]`（S は画面のセッションの型）と `OAuthProvider.Settings` で差し込みます。
 
 ```scala
@@ -523,9 +554,7 @@ final class OAuthRoutes(oauth: OAuthKeyStore, activity: ActivityStore, sessions:
 | `authorized(…)` | 何もしない | 監査の記録 |
 
 `Settings` のそのほかの項目: `csrf`（Some なら許可・拒否の POST で `Csrf.fromOwnScreen` も確かめる。全体に `Csrf.routes` を掛けていないサービス向け）、
-`invalidScopeDescription`、`grantTypeMissing`、`formValue`（トークン・失効のフォームの値の扱い。skotare は `v => Some(v.trim).filter(_.nonEmpty)`）、
 `unreadableForm`・`loginExpired`・`csrfExpired`（エラーの画面の文言）、`loginPath`、`codeTtlSeconds`。
-メタデータ（RFC 8414）が要るサービスは `OAuthProvider.metadata(publicUrl, scopes, refresh)` を足します（既定では付けません）。
 
 ### Routes の共通部分・セッション・ログイン（`sbirds.http`）
 
@@ -535,9 +564,7 @@ final class OAuthRoutes(oauth: OAuthKeyStore, activity: ActivityStore, sessions:
 // RouteSupport: body・param・intParam・UuidVar・redirect は RouteHelpers のものを使う
 trait RouteSupport extends sbirds.http.RouteHelpers {
   protected def sessions: SessionAuth
-  protected def bodyInvalid: sbirds.shared.ErrorCode = ErrorCode.RequestBodyInvalid
-  // 本文の読み取り中の AppError（BodyLimit の「大きすぎる」）を bodyInvalid にまとめていたサービスだけ:
-  // override protected def bodyKeepsAppError = false
+  protected def bodyInvalid: sbirds.shared.ErrorCode = ErrorCode.RequestBodyInvalid   // 本文の読み取り中の AppError（BodyLimit の「大きすぎる」）はそのコードの応答
   …err・authed・sessionOnly などはサービスごと…
 }
 
@@ -556,7 +583,7 @@ private def getAuthLogin(req: Request[IO]) = OidcLoginFlow.login(flow)(req)
 private def getAuthCallback(req: Request[IO]) = OidcLoginFlow.callback(flow)(req)
 private val flow = new OidcLoginFlow.Host[LoginResult] {
   val idp = oidc.map(OidcLoginFlow.Idp(_))                               // 自前の OIDC クライアントは Idp[R] を実装して渡す
-  val cookie = OidcLoginFlow.StateCookie("skotare_login", cfg.cookieSecure, maxAge = 600, hashed = true)
+  val cookie = OidcLoginFlow.StateCookie("skotare_login", cfg.cookieSecure, maxAge = 600)
   override def idpErrorParam = true                                      // IdP の error パラメータを見るサービス
   def returnTo(req: Request[IO]) = SafePath.of(param(req, "returnTo"))
   def saveState(state: String, verifier: String, nonce: String, back: String) = users.saveLoginState(state, verifier, nonce, back)
@@ -573,8 +600,8 @@ private val flow = new OidcLoginFlow.Host[LoginResult] {
 OidcLoginFlow.logoutRedirect(oidc, idToken, s"${cfg.publicUrl}/", fallback = "/")   // IdP の end_session の URL（なければ fallback）
 ```
 
-`StateCookie` の引数でサービスごとの今の値を渡します: `maxAge`（600 か 900）、`path`（既定 `/auth`）、`hashed`（Cookie には state の SHA-256 を入れる）、
-`clear`（`Never`・`OnSuccess`〈既定。`loggedIn` が 302 を返したとき〉・`Always`）、`checkWithoutCode`（code が無くても先に Cookie と照合する）。
+`StateCookie` の引数でサービスごとの今の値を渡します: `maxAge`（600 か 900）、`path`（既定 `/auth`）。
+Cookie には state の SHA-256 を入れ、callback では code が無くても先に Cookie と照合し、照合できた後は結果によらず Cookie を消します（変えられない）。
 `Errors.respondLogged(code, logDetail, req, cause)` は、詳細をログにだけ出して、利用者には code の既定の文言を返します。
 
 ### 秘密の値を DB に暗号化して持つ（`SecretBox`・`SecretRewrap`）

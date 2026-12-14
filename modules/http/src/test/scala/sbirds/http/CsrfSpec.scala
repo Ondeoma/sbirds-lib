@@ -43,7 +43,6 @@ class CsrfSpec extends CatsEffectSuite {
     assert(Csrf.foreign(post("Referer" -> "https://evil.example/x"), strict))
     assert(Csrf.fromOwnScreen(post(), strict))
     assert(Csrf.foreign(post().addCookie("sid", "v"), strict))
-    assert(Csrf.fromOwnScreen(post().addCookie("sid", "v"), strict.copy(allowHeaderless = true)))
   }
 
   test("既定: Sec-Fetch-Site が same-site・cross-site なら、Origin が合っていても断る") {
@@ -56,12 +55,12 @@ class CsrfSpec extends CatsEffectSuite {
     assert(Csrf.foreign(post("Origin" -> "https://evil.example", "Sec-Fetch-Site" -> "same-origin"), strict))
   }
 
-  test("状態を変えないメソッドは確かめない（既定は GET・HEAD. OPTIONS は SafeWithOptions のときだけ）") {
+  test("状態を変えないメソッド（GET・HEAD）は確かめない. OPTIONS は確かめる") {
     val get = Request[IO](Method.GET, uri"/api/x").putHeaders("Origin" -> "https://evil.example")
     val options = get.withMethod(Method.OPTIONS)
     assert(!Csrf.foreign(get, strict))
     assert(Csrf.foreign(options, strict))
-    assert(!Csrf.foreign(options, strict.copy(safeMethods = Csrf.SafeWithOptions)))
+    assert(!Csrf.foreign(get.withMethod(Method.HEAD), strict))
   }
 
   test("devLocalhost: http の localhost・127.0.0.1 だけを足す") {
@@ -129,16 +128,8 @@ class CsrfSpec extends CatsEffectSuite {
     }
   }
 
-  test("guard・notBearer") {
-    val h = Csrf.Policy.headerOnly("X-Skaka")
-    for {
-      r1 <- Csrf.guard(post(), h)(Ok("ok"))
-      r2 <- Csrf.guard(post("X-Skaka" -> "1"), h)(Ok("ok"))
-    } yield {
-      assertEquals(r1.status, Status.Forbidden)
-      assertEquals(r2.status, Status.Ok)
-      assert(Csrf.notBearer(post()))
-      assert(!Csrf.notBearer(post().putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, "k")))))
-    }
+  test("notBearer") {
+    assert(Csrf.notBearer(post()))
+    assert(!Csrf.notBearer(post().putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, "k")))))
   }
 }

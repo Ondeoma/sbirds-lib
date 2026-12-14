@@ -1,6 +1,6 @@
 package sbirds.http
 
-import cats.data.{Kleisli, OptionT}
+import cats.data.Kleisli
 import cats.effect.IO
 import org.http4s.*
 import org.http4s.circe.CirceEntityEncoder.*
@@ -63,10 +63,5 @@ object Errors {
     // 本文の読み取りの失敗: パーサーの文言は利用者に返さない（ログには cause として出る）
     case e: MessageFailure => respond(AppError(LibErrorCode.BadBody, None, Some(e)), Some(req))
     case e => respond(AppError(code, None, Some(e)), Some(req))
-  }
-
-  /** HttpRoutes の版（見つからないパスはそのまま次へ）. */
-  def handleRoutes(routes: HttpRoutes[IO], code: ErrorCode = LibErrorCode.Unexpected): HttpRoutes[IO] = Kleisli { req =>
-    OptionT(routes.run(req).value.handleErrorWith(e => failed(req, code)(e).map(Some(_))))
   }
 }

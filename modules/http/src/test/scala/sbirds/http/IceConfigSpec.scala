@@ -9,9 +9,13 @@ class IceConfigSpec extends munit.FunSuite {
 
   private def env(kv: (String, String)*) = new Env(kv.toMap.get)
 
-  test("設定が無ければ公開の STUN だけ") {
+  test("設定が無ければ STUN・TURN を使わず（外部の公開 STUN に IP を渡さない）、起動のときに警告する") {
     val c = IceConfig.fromEnv(env()).toOption.get
-    assertEquals(c.forPeer("u1", Instant.EPOCH), IceConfig.DefaultServers)
+    assertEquals(c.forPeer("u1", Instant.EPOCH), Nil)
+    assert(c.warning.isDefined)
+    assert(IceConfig.fromEnv(env("ICE_SERVERS" -> """[{"urls": "stun:a"}]""")).toOption.get.warning.isEmpty)
+    assert(IceConfig.fromEnv(env("TURN_URLS" -> "turn:t", "TURN_SECRET" -> "s")).toOption.get.warning.isEmpty)
+    assert(IceConfig.fromEnv(env("TURN_URLS" -> "turn:t")).toOption.get.warning.isDefined) // 秘密が無い TURN は使えない
   }
 
   test("TURN の一時的な認証情報（期限:名前、HMAC-SHA1）") {

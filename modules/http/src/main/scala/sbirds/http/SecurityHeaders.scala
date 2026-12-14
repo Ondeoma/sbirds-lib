@@ -28,18 +28,14 @@ object SecurityHeaders {
 
   /**
    * 付けるヘッダー（None は付けない）.
-   * keepExisting: true なら、応答が自分で付けたヘッダーを残す（false なら上書きする）. CSP は、どちらでも応答が付けたものを残す.
-   * cspHtmlOnly・frameOptionsHtmlOnly: HTML の応答だけに付ける.
+   * 応答（ルート）が自分で付けたヘッダー（より厳しい CSP・X-Frame-Options など）は上書きせずに残す. HTML 以外の応答にも付ける.
    * extra: そのほかのヘッダー（Permissions-Policy など）.
    */
   final case class Policy(hsts: Option[String] = None,
                           frameOptions: Option[String] = Some("DENY"),
                           referrer: Option[String] = Some("strict-origin-when-cross-origin"),
                           csp: Option[String] = Some(StrictCsp),
-                          extra: List[(String, String)] = Nil,
-                          keepExisting: Boolean = false,
-                          cspHtmlOnly: Boolean = false,
-                          frameOptionsHtmlOnly: Boolean = false)
+                          extra: List[(String, String)] = Nil)
 
   def apply(policy: Policy)(routes: HttpRoutes[IO]): HttpRoutes[IO] = routes.map(add(_, policy))
 
@@ -63,17 +59,14 @@ object SecurityHeaders {
 
   /** 1つの応答に付ける. */
   def add(r: Response[IO], p: Policy): Response[IO] = {
-    val html = r.contentType.exists(_.mediaType == MediaType.text.html)
     def has(name: String): Boolean = r.headers.get(CIString(name)).isDefined
-    val fixed = List(
+    val all = List(
       Some("X-Content-Type-Options" -> "nosniff"),
-      p.frameOptions.filter(_ => html || !p.frameOptionsHtmlOnly).map("X-Frame-Options" -> _),
+      p.frameOptions.map("X-Frame-Options" -> _),
       p.referrer.map("Referrer-Policy" -> _),
-      p.hsts.map("Strict-Transport-Security" -> _)
+      p.hsts.map("Strict-Transport-Security" -> _),
+      p.csp.map("Content-Security-Policy" -> _)
     ).flatten ++ p.extra
-    val csp = p.csp.filter(_ => html || !p.cspHtmlOnly).filterNot(_ => has("Content-Security-Policy"))
-      .map("Content-Security-Policy" -> _)
-    val all = fixed.filterNot((k, _) => p.keepExisting && has(k)) ++ csp
-    r.putHeaders(all.map(h => Header.ToRaw.keyValuesToRaw(h))*)
+    r.putHeaders(all.filterNot((k, _) => has(k)).map(h => Header.ToRaw.keyValuesToRaw(h))*)
   }
 }

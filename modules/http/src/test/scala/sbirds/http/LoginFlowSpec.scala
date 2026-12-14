@@ -9,7 +9,7 @@ import org.http4s.headers.{Authorization, Location}
 import org.http4s.implicits.*
 import org.typelevel.ci.CIString
 import sbirds.auth.{Crypto, LoginDenied}
-import sbirds.http.OidcLoginFlow.{Clear, Failure, StateCookie}
+import sbirds.http.OidcLoginFlow.{Failure, StateCookie}
 import sbirds.shared.{AppError, LibErrorCode}
 
 import java.time.Instant
@@ -50,9 +50,8 @@ class LoginFlowSpec extends CatsEffectSuite {
 
   private final case class Name(name: String) derives Decoder
 
-  private class Routes(keep: Boolean) extends RouteHelpers {
+  private class Routes extends RouteHelpers {
     protected def bodyInvalid = LibErrorCode.BadBody
-    override protected def bodyKeepsAppError = keep
     val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
       case req @ POST -> Root / "names" => body[Name](req)(n => Ok(n.name))
       case GET -> Root / "items" / UuidVar(id) => Ok(id.toString)
@@ -63,7 +62,7 @@ class LoginFlowSpec extends CatsEffectSuite {
   }
 
   test("RouteHelpers: body・UuidVar・intParam・redirect") {
-    val r = new Routes(keep = true)
+    val r = new Routes
     val id = UUID.randomUUID()
     for {
       ok <- r.app.run(Request[IO](Method.POST, uri"/names").withEntity(Json.obj("name" -> Json.fromString("a"))))
@@ -86,17 +85,11 @@ class LoginFlowSpec extends CatsEffectSuite {
     }
   }
 
-  test("RouteHelpers.body: 読み取りの途中の AppError（大きすぎる本文）は、そのコードの応答（bodyKeepsAppError = false なら bodyInvalid）") {
+  test("RouteHelpers.body: 読み取りの途中の AppError（大きすぎる本文）は、そのコードの応答") {
     val big = Request[IO](Method.POST, uri"/names").withBodyStream(
       fs2.Stream.raiseError[IO](AppError(LibErrorCode.TooLarge))
     ).withContentType(headers.`Content-Type`(MediaType.application.json))
-    for {
-      a <- new Routes(keep = true).app.run(big)
-      b <- new Routes(keep = false).app.run(big)
-    } yield {
-      assertEquals(a.status, Status.PayloadTooLarge)
-      assertEquals(b.status, Status.BadRequest)
-    }
+    new Routes().app.run(big).map(r => assertEquals(r.status, Status.PayloadTooLarge))
   }
 
   // ---------------------------------------------------------------- SessionCookie
@@ -179,7 +172,7 @@ class LoginFlowSpec extends CatsEffectSuite {
       fl <- f.lastFailure
     } yield {
       assertEquals(l.status, Status.Found)
-      assertEquals(ck.content, state)
+      assertEquals(ck.content, Crypto.hex(Crypto.sha256(state))) // Cookie には state のハッシュを入れる
       assertEquals((ck.path, ck.maxAge, ck.sameSite), (Some("/auth"), Some(600L), Some(SameSite.Lax)))
       assert(ck.httpOnly && ck.secure)
       assertEquals(saved(state)._3, "/tasks")
@@ -222,8 +215,8 @@ class LoginFlowSpec extends CatsEffectSuite {
     }
   }
 
-  test("callback: hashed なら Cookie には state のハッシュを入れる") {
-    val f = new Fixture(StateCookie("svc_login", secure = false, hashed = true))
+  test("callback: Cookie に state そのものを入れても通らない（ハッシュと照合する）") {
+    val f = new Fixture(StateCookie("svc_login", secure = false))
     for {
       l <- f.login()
       state = Uri.unsafeFromString(location(l)).query.params("state")
@@ -231,7 +224,6 @@ class LoginFlowSpec extends CatsEffectSuite {
       raw <- f.callback(Map("code" -> "c", "state" -> state), List(ResponseCookie("svc_login", state)))
       ok <- f.callback(Map("code" -> "c", "state" -> state), List(ck))
     } yield {
-      assertEquals(ck.content, Crypto.hex(Crypto.sha256(state)))
       assertEquals(raw.status, Status.BadRequest)
       assertEquals(ok.status, Status.Found)
     }
@@ -250,13 +242,13 @@ class LoginFlowSpec extends CatsEffectSuite {
     for {
       a <- failure(new Fixture(configured = false), Map("code" -> "c", "state" -> "s"))
       b <- failure(new Fixture, Map("code" -> "c"))
-      c <- failure(new Fixture, Map("state" -> "s"))
+      c <- failure(new Fixture, Map("state" -> "s"), viaLogin = true)
       d <- failure(new Fixture(errorParam = true), Map("error" -> "access_denied", "error_description" -> "no"))
       e <- failure(new Fixture, Map("error" -> "access_denied"))
       g <- failure(new Fixture(auth = IO.raiseError(boom)), Map("code" -> "c"), viaLogin = true)
       h <- failure(new Fixture(auth = IO.raiseError(denied)), Map("code" -> "c"), viaLogin = true)
-      // checkWithoutCode: code が無くても先に Cookie と照合する
-      i <- failure(new Fixture(StateCookie("svc_login", secure = true, checkWithoutCode = true)), Map("state" -> "s"))
+      // code が無くても先に Cookie と照合する
+      i <- failure(new Fixture, Map("state" -> "s"))
     } yield {
       assertEquals(a, Some(Failure.NotConfigured))
       assertEquals(b, Some(Failure.ParamsMissing))
@@ -269,9 +261,9 @@ class LoginFlowSpec extends CatsEffectSuite {
     }
   }
 
-  test("callback: state の Cookie を消す時機（Never・OnSuccess・Always）") {
-    def run(clear: Clear, sub: String): IO[Boolean] = {
-      val f = new Fixture(StateCookie("svc_login", secure = true, clear = clear), auth = IO.pure(sub))
+  test("callback: Cookie と state が合った後は、結果によらず state の Cookie を消す") {
+    def run(sub: String): IO[Boolean] = {
+      val f = new Fixture(auth = IO.pure(sub))
       for {
         l <- f.login()
         state = Uri.unsafeFromString(location(l)).query.params("state")
@@ -279,11 +271,9 @@ class LoginFlowSpec extends CatsEffectSuite {
       } yield r.cookies.exists(c => c.name == "svc_login" && c.content.isEmpty)
     }
     for {
-      a <- run(Clear.Never, "sub-1")
-      b <- run(Clear.OnSuccess, "sub-1")
-      c <- run(Clear.OnSuccess, "disabled")
-      d <- run(Clear.Always, "disabled")
-    } yield assertEquals((a, b, c, d), (false, true, false, true))
+      a <- run("sub-1")
+      b <- run("disabled")
+    } yield assertEquals((a, b), (true, true))
   }
 
   test("login: OIDC を設定していなければ withoutIdp") {

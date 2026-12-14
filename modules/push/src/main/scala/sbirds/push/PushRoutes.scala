@@ -18,26 +18,17 @@ import java.util.UUID
  *  - `DELETE /api/push/subscriptions`（{"endpoint": …}）: この端末で受け取るのをやめる
  *
  * host は各サービスの認証の入口. notAllowed は許していないプッシュのサービスの endpoint、invalid は鍵・endpoint が長すぎるときのコード.
- * deviceLimit は「1人の端末の数の上限と、超えたときのコード」（None なら数えない. 古いものから消す方式は PushStore の maxPerUser）.
- * 別のユーザーの端末を上書きしない設定は PushStore の keepOwner.
+ * 1人の端末の数の上限（古いものから消す）と、別のユーザーの端末を上書きしないことは PushStore が受け持つ.
  * 2 つ目の引数は VAPID の公開鍵（自前の送信の仕組みを持つサービス向け）か、lib の PushService.
  */
 final class PushRoutes(store: PushStore,
                        publicKey: String,
                        host: PushRoutes.Host,
                        notAllowed: ErrorCode,
-                       invalid: ErrorCode,
-                       deviceLimit: Option[(Int, ErrorCode)] = None) extends Http4sDsl[IO] {
-
-  def this(store: PushStore,
-           push: PushService,
-           host: PushRoutes.Host,
-           notAllowed: ErrorCode,
-           invalid: ErrorCode,
-           deviceLimit: Option[(Int, ErrorCode)]) = this(store, push.publicKey, host, notAllowed, invalid, deviceLimit)
+                       invalid: ErrorCode) extends Http4sDsl[IO] {
 
   def this(store: PushStore, push: PushService, host: PushRoutes.Host, notAllowed: ErrorCode, invalid: ErrorCode) =
-    this(store, push.publicKey, host, notAllowed, invalid, None)
+    this(store, push.publicKey, host, notAllowed, invalid)
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     case req @ GET -> Root / "api" / "push" => getPush(req)
@@ -62,16 +53,12 @@ final class PushRoutes(store: PushStore,
         if !WebPush.allowedEndpoint(r.endpoint) then Errors.respond(notAllowed)
         else if r.keys.p256dh.length > 200 || r.keys.auth.length > 100 || r.endpoint.length > 2000 then
           Errors.respond(invalid)
-        else {
-          val subscribe = store.subscribe(
+        else
+          store.subscribe(
             user,
             Subscription(r.endpoint, r.keys.p256dh, r.keys.auth),
             req.headers.get(CIString("User-Agent")).map(_.head.value.take(300))
           ) *> NoContent()
-          deviceLimit.fold(subscribe)((max, code) =>
-            store.count(user).flatMap(n => if n >= max then Errors.respond(code) else subscribe)
-          )
-        }
       }
     )
 
