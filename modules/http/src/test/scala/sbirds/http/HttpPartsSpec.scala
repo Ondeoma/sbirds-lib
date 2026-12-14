@@ -66,7 +66,18 @@ class HttpPartsSpec extends CatsEffectSuite {
 
   test("SafePath.isLocal: 同じサイトのパスだけ") {
     List("/", "/tasks/A-1?x=1#y", "/a b", "/日本語").foreach(p => assert(SafePath.isLocal(p), p))
-    List("", "tasks", "//evil.example", "/\\evil.example", "https://evil.example/", "/a\nb", "/a\tb", "/a\u007fb")
+    List(
+      "",
+      "tasks",
+      "//evil.example",
+      "/\\evil.example",
+      "/a\\b",
+      "/a/\\\\evil",
+      "https://evil.example/",
+      "/a\nb",
+      "/a\tb",
+      "/a\u007fb"
+    )
       .foreach(p => assert(!SafePath.isLocal(p), p))
     assertEquals(SafePath.orElse(Some("//evil"), "/settings"), "/settings")
     assertEquals(SafePath.orElse(Some("/x")), "/x")
@@ -245,5 +256,51 @@ class HttpPartsSpec extends CatsEffectSuite {
       assertEquals(header(apix2, "Content-Security-Policy"), Some("x"))
       assertEquals(Spa.inlineScriptHashes(html).map(_.take(8)), List("'sha256-"))
     }
+  }
+
+  test("HttpParts.text・html: 文字列のまま返す（JSON の文字列にしない）. 文字コード・CSP・no-store") {
+    import org.http4s.circe.CirceEntityEncoder.*
+    val t = HttpParts.text(Status.Ok, "a\"b")
+    val j = HttpParts.text(Status.Ok, "{}", MediaType.application.json, charset = None)
+    val h = HttpParts.html("<p>x</p>", Status.NotFound, Some("default-src 'none'"), noStore = true)
+    val h2 = HttpParts.html("<p>y</p>")
+    for {
+      tb <- t.as[String]
+      hb <- h.as[String]
+    } yield {
+      assertEquals(tb, "a\"b")
+      assertEquals(t.headers.get[`Content-Type`].map(_.value), Some("text/plain; charset=UTF-8"))
+      assertEquals(j.headers.get[`Content-Type`].map(_.value), Some("application/json"))
+      assertEquals(hb, "<p>x</p>")
+      assertEquals(h.status, Status.NotFound)
+      assertEquals(h.headers.get[`Content-Type`].map(_.value), Some("text/html; charset=UTF-8"))
+      assertEquals(h.headers.get(CIString("Content-Security-Policy")).map(_.head.value), Some("default-src 'none'"))
+      assertEquals(h.headers.get(CIString("Cache-Control")).map(_.head.value), Some("no-store"))
+      assertEquals(h2.headers.get(CIString("Cache-Control")), None)
+      assertEquals(h2.headers.get(CIString("Content-Security-Policy")), None)
+    }
+  }
+
+  test("contentDisposition: filename* は RFC 5987、filename は ASCII にしたもの") {
+    assertEquals(
+      HttpParts.contentDisposition("報告 \"a\"*.csv"),
+      "attachment; filename=\"__ _a_*.csv\"; filename*=UTF-8''%E5%A0%B1%E5%91%8A%20%22a%22%2A.csv"
+    )
+    assertEquals(
+      HttpParts.contentDisposition("回答.csv", inline = true, ascii = Some("responses.csv")),
+      "inline; filename=\"responses.csv\"; filename*=UTF-8''%E5%9B%9E%E7%AD%94.csv"
+    )
+  }
+
+  test("image: nosniff と CSP を付け、ImageType.detect は先頭のバイトで種類を決める") {
+    val png = Array[Byte](0x89.toByte, 'P', 'N', 'G', 13, 10, 26, 10, 0)
+    assertEquals(sbirds.shared.ImageType.detect(png), Some("image/png"))
+    assertEquals(sbirds.shared.ImageType.detect("<svg/>".getBytes), None)
+    val r = HttpParts.image("image/png", png)
+    assertEquals(r.headers.get(org.typelevel.ci.CIString("X-Content-Type-Options")).map(_.head.value), Some("nosniff"))
+    assertEquals(
+      r.headers.get(org.typelevel.ci.CIString("Content-Security-Policy")).map(_.head.value),
+      Some("default-src 'none'")
+    )
   }
 }

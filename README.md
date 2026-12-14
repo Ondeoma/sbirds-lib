@@ -20,6 +20,63 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.29（各サービスの重複を lib にまとめる）
+
+足した API（今の API の形は変えていない）。
+
+- `sbirds.links.Webhook.postReading`: `post` と同じ判定で、応答の本文の先頭（`maxBody` バイト）も返す（`Webhook.Delivery`）。応答の text を返信に使うときなど。
+- `sbirds.links.Webhook.Wording`: `post`・`postReading` の結果の文言（宛先を断ったとき・410・つながらないとき）を差し替える。既定は今までの文言。
+- `sbirds.shared.Html.unescape`（escape の逆と `&nbsp;`・`&#x27;`）・`Html.text`（タグを除いた短い表示）。
+- `sbirds.shared.Bytes.format`（1.2 KB など. 画面とサーバーで共通）。`sbirds.web.Formats.bytes` はこれを呼ぶ。
+- `sbirds.auth.OAuthToken.request`・`send`・`basic`: トークンの入口への POST（認可コード・refresh token・client credentials・JWT bearer の共通. 本文の上限・タイムアウト付き）。応答は `sbirds.auth.TokenResponse`（access・refresh・scope・expiresIn・idToken. `expiresAt`）、失敗は文言（相手の error_description まで. 例外の文は入れない）。`LinkClient.exchange` もこれを使う。
+- `sbirds.links.LinkRoutes`・`LinkSite`: 連携の入口（`/api/integrations/{連携先}/connect`・`callback`・`connection`）。サービスごとに違う所（連携先・ログインの確かめ方・戻り先・設定が無いときの応答・連携した後にすること）は `LinkSite` に書く。結果は戻り先に `integration=…&result=…`（connected・denied・error、state が無い・期限切れは `expiredResult`）を付ける。
+- `sbirds.links.LinkTitles`: 貼られたリンク先の名前を本人の連携でまとめて引き、ttl（既定 60 秒）のあいだ覚える（`LinkTitles.Query` に API・送る配列・応答の配列・1 件の読み方・ID）。
+- `sbirds.links.RemoteJson.run`: 自分で持ったトークンで兄弟のサービスの JSON の API を呼ぶ（失敗は (状態, 文言). 接続できなければ 502 で、理由は渡したエラーコードでログにだけ出す）。
+- `StuiClient.send`（失敗を `LinkFailure` で返す. 文言をサービスで決めるとき）・`createHook`・`deleteHook`・`channels` の timeout、`StuiClient.outcome`（notify の決まった文言）・`postHook` の `icon`（icon_emoji）と `timeout`・`postHookText`（本文の Markdown を自分で作ったとき）・`hookBody`（受信 Webhook の本文. 送信を自分で行うとき）。
+- `IntegrationTokenStore` を継げるようにした（テストで DB を使わない版を作るため）。`links` は `http` に依存する。
+
+既定の挙動が変わるもの（連携）。
+
+- `StuiClient.notify`: title・url が空なら送らない（stui は空と無しを同じに扱う）。
+- `StuiClient.postHook`: 送り先を確かめるクライアントが断ったとき（`NetGuard.Rejected`）は Skip（送り直さない）。
+
+既定の挙動が変わるもの。
+
+- `SafePath.isLocal`・`orElse`: バックスラッシュをどこにあっても断る（前は先頭の `/\` だけ. ブラウザは途中の `\` も `/` と読み替えうる）。
+
+足した API（認証の骨組み・セッションの SQL・RouteSupport・CSP）。
+
+- `sbirds.db.SessionSql`: 画面のセッションの表とログインの途中の状態の表の SQL（`IdpRevokeSql` と同じく、表・列の名前を渡す）。
+  `create`（extra でほかの列も入れる）・`userId`・`owner`（利用者の表と join して 1 回で読む. 読む列・使えるかの条件を渡す）・`claimsOf`（`coalesce(sso_claims, id_token)`）・
+  `delete`・`deleteUser`・`purge`（期限切れのセッションと keepMinutes を過ぎた途中の状態）・`saveState`・`takeState`（stateMinutes 以内に 1 回だけ）。
+- `sbirds.db.SessionTxStore`: `TxStore` に `sessionClaims`・`deleteSession`・`saveLoginState`・`takeLoginState` を足したもの（UserStore が継ぐ. `sessions` で SessionSql を使う）。
+- `sbirds.http.SessionAuthBase[P]`・`SessionBackend[P]`: SessionAuth の骨組み（Bearer の API キーなら `findKey`、無ければ Cookie で `findSession`。`bearer`・`fromRequest`・`appNames`・`revoke`）。
+  `strictBearer` は形の違う Bearer を Cookie を見ずに断るか。Bearer 以外の渡し方は `keyOf` を上書きする。`SessionAuthBase.mcp(req, 見出しの名前)` は MCP からの呼び出しか。
+- `RouteHelpers` に `err`・`fail`（見出しを足すときは上書き）・`respond`・`okJson`・`withUser`（操作した人をトレースとログに載せる）。
+- `sbirds.http.Res`（`type Res[A] = IO[Either[AppError, A]]` と `Res.ok`・`fail`・`fromOption`）。サービスは `export sbirds.http.Res` で使う。
+- `sbirds.http.TimeZones`（`Default`＝Asia/Tokyo・`DefaultZone`・`of(名前)`. 読めなければ既定）。
+- `HttpParts.text`（文字列の応答. circe の Encoder に取られない. charset を付けないときは None）・`HttpParts.html`（csp・no-store も付けられる）。
+- `Spa.pageCsp`（画面の CSP. idp・img・afterImg・frameAncestors・formActionLast でサービスごとの違いを渡す）・`Spa.origin`・`Spa.httpOrigin`（http の IdP のときだけそのオリジン）。
+- `Errors.recovered`（MessageFailure は badBody の 400、それ以外は unexpected の 500. where を渡すと cause を付けずにその文言だけをログに出す）。
+
+足した API（CSV・ファイルの受け取り・画像・小さな部品）。
+
+- `sbirds.shared.Csv`: CSV の読み書き（画面とサーバーで共通）。`parse`（空の行も含む）・`parseNonBlank`・`parseNumbered`（行の始まりの行番号付き）は BOM を外し、CRLF・LF・CR のどれでも読む。
+  `cell`（要るときだけ "..." で囲む）・`quoted`（いつも囲む）・`line`（CRLF 付きの 1 行）・`render`（BOM 付きのファイル）・`Bom`。
+  数式に見える値（タブ・CR・LF で始まる値と、先頭の空白を除いて = + - @ と全角の ＝ ＋ － ＠ で始まる値. -5・+1.5 のような数そのものは除く）は先頭に ' を付ける（`protect`・`formulaLike`）。読み戻すときに外すのは `unprotect`。
+- `sbirds.http.TempUpload`: `receive`（本文を一時ファイルに受け取り、上限・大きさ・ハッシュ〈MessageDigest の名前〉を渡す. 超えたら Left(max)）・`receiveOr`（超えたら渡したエラー）・
+  `multipart`（multipart/form-data の 1 つのファイルを一時ファイルに受け取る. 失敗は `TempUpload.Failure`）・`fileName`（パスの区切り・制御文字〈NUL・改行など〉・文字の向きを変える文字を _ にして 200 文字まで）・`contentType`。受け取ったファイルは `sbirds.http.Upload`。
+- `RouteHelpers.withUpload`（失敗のコードは `uploadCodes` を上書きして渡す. `TempUpload.Codes`）・`bodyLimited`（上限を掛けて読む. 超えたら `bodyTooLarge` のコード）・`withImage`（本文の画像を受け取り、種類を先頭のバイトで決める）・`imageOr`（保存した画像の応答. 無ければ渡したコード）。
+- `BodyLimit.TooLarge`・`BodyLimit.limited`（`request` の TooLarge 版）。
+- `sbirds.shared.ImageType`（`detect`: 先頭のバイトで PNG・JPEG・GIF・WebP を見分ける. `Raster`: その 4 種類）・`HttpParts.image`（画像の応答. nosniff・`default-src 'none'` の CSP・キャッシュ）。
+- `HttpParts.contentDisposition`（RFC 6266. filename* に RFC 5987 の UTF-8 と、ASCII にした filename を併記する. ascii で filename を指定できる）・`HttpParts.rfc5987`。
+- `sbirds.auth.TtlCache`（ttl のあいだ覚え、max を超えたらまとめて忘れる. forget・clear で世代を進め、忘れる前に読み始めた値は書き戻さない. `lookup`・`putAll` でまとめて扱う）・
+  `sbirds.auth.TokenCache`（発行元が期限を決める値を、期限の margin 前まで使い回す. `get`・`getOrIssue`・`forget`）。依存の少ない auth に置く。
+- 既定の挙動が変わるもの: `RouteHelpers.body` は、読み取りの途中の `BodyLimit.TooLarge` を `bodyTooLarge`（既定は SBL-1005 の 413）の応答にする（前は bodyInvalid の 400）。
+- `sbirds.web.IsoDates`（ISO 8601 の文字列の日時を端末の時刻で: `dateTime`・`time`・`ago`・`span`. Timestamp なら `Dates`）。
+- `sbirds.shared.FractionalIndex`（並び順の fractional index. `between`・`after`. lo >= hi のときは lo の後ろに置く）。
+- `sbirds.http.Gate`（ノードの中の同時数の上限. `streaming` は応答の本文を流す間だけ数える）・`sbirds.http.KeyedGate`（鍵ごとの同時数. `guard`・`tryRun`）。
+
 ### v0.5.28（ID トークンを持たない）
 
 API の形が変わる（各サービスで直す）。
@@ -150,12 +207,12 @@ API の形が変わる（呼ぶ所を直す必要がある）。
 | `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`）、IdP からの利用者の変更の受け口（`UserEventRoutes`）と 1 日 1 回の照らし合わせ（`UserReconciler`） |
 | `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`） |
 | `net` | `sbirds.net` | SSRF 対策: アドレスの判定表（`NetAddress`）、宛先の確認と、確かめた IP にそのままつなぐクライアント・ソケット（`NetGuard`） |
-| `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す。`status` で使えなくなった人の照らし合わせ）、利用者の変更の知らせの確かめ（`UserEvents`）とサービスの処理（`UserEventHandler`） |
+| `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す。`status` で使えなくなった人の照らし合わせ）、利用者の変更の知らせの確かめ（`UserEvents`）とサービスの処理（`UserEventHandler`）、トークンの入口への POST（`OAuthToken`） |
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
 | `push` | `sbirds.push` | Web Push（VAPID）による通知、購読の API（`PushRoutes`） |
 | `mail` | `sbirds.mail` | SMTP でのメールの送信。`MailContent`（段落・ボタン・コード・注意書き）から、文字の本文と HTML の両方を作る |
 | `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・ファイルへの書き出し・接頭辞での削除・トレースのスパンつき）・保存の前のウイルスチェック（`ScanningBlobStore`・`ClamdScanner`） |
-| `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`） |
+| `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、連携の入口 `LinkRoutes`、リンク先の名前 `LinkTitles`、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`）、自分で持ったトークンでの呼び出し `RemoteJson` |
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
 | `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ（`DevIdp`）と、テスト用の偽の IdP（`FakeIdp`） |
 | `web`（Scala.js） | `sbirds.web` | PWA・観測（RUM）・モーダル・ルートの補助・アプリの表示名（`AppNames`）、sruru で使用中のアカウントに合わせる・切り替える（`Sso`）、この端末の設定と画面の色（`LocalPrefs`・`ThemeSwitch`）、日時の表示（`Dates`）、`.st` の部品（`sbirds.web.parts`: `Modal`・`PushToggle`・`AccountSwitcher`（ユーザーのメニューに置くアカウントの切り替え）・`Combo`・`DialogHost`・`ToastHost`・`UserPicker` など） |
@@ -391,7 +448,7 @@ RateLimit.standard(routes, rate, ErrorCode.TooManyRequests, clock) { b =>
 
 ### 戻り先のパスの確認（`sbirds.shared.SafePath`）
 
-画面（Scala.js）からも使えます。`isLocal`・`orElse(p, default)` は「/ で始まり //・/\ でなく制御文字がない」、
+画面（Scala.js）からも使えます。`isLocal`・`orElse(p, default)` は「/ で始まり // でなく、バックスラッシュと制御文字がない」、
 `isStrict`・`of(s, default)` は使える文字を URL の文字だけに絞った版です（サービスごとに、今使っているほうを選びます）。
 
 ### SSRF 対策（`sbirds.net`）

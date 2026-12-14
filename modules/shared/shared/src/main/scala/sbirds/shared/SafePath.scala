@@ -6,9 +6,12 @@ package sbirds.shared
  */
 object SafePath {
 
-  /** 「/」で始まり、「//…」「/\…」（ブラウザが別のサイトと解釈する）でなく、制御文字を含まない. */
+  /**
+   * 「/」で始まり、「//…」でなく、バックスラッシュと制御文字を含まない
+   * （ブラウザは「/\…」や途中の「\」を「/」と読み替え、別のサイトと解釈しうるので、どこにあっても断る）.
+   */
   def isLocal(p: String): Boolean =
-    p.startsWith("/") && !p.startsWith("//") && !p.startsWith("/\\") && !p.exists(_.isControl)
+    p.startsWith("/") && !p.startsWith("//") && !p.exists(c => c == '\\' || c.isControl)
 
   /** isLocal なら そのまま、そうでなければ default. */
   def orElse(p: Option[String], default: String = "/"): String = p.filter(isLocal).getOrElse(default)

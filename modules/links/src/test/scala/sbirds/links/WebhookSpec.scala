@@ -62,4 +62,33 @@ class WebhookSpec extends CatsEffectSuite {
       assertEquals(got.get(), null)
     }
   }
+
+  test("postReading は応答の本文の先頭を返す") {
+    val http = Client.fromHttpApp(HttpApp[IO](_ => IO.pure(Response[IO](Status.Ok).withEntity("""{"text":"返信"}"""))))
+    Webhook.postReading(http, NetGuard.Policy.allowAll, "Stui", send, maxBody = 8).map { d =>
+      assertEquals(d.result, OutboxResult.Sent)
+      assertEquals(d.status, Some(200))
+      assertEquals(d.body, """{"text":""")
+    }
+  }
+
+  test("文言は差し替えられる（410・断ったとき・つながらないとき）") {
+    val w = Webhook.Wording(rejected = _ => "内部", gone = "HTTP 410", failed = _ => "失敗")
+    val broken = Client[IO](_ => Resource.eval(IO.raiseError(new java.io.IOException("host.internal"))))
+    for {
+      gone <- Webhook.post(target(Status.Gone)._1, NetGuard.Policy.allowAll, "Stui", send, wording = w)
+      rej <- Webhook.post(
+        target(Status.Ok)._1,
+        NetGuard.Policy.publicOnly,
+        "Stui",
+        send.copy(url = "http://127.0.0.1/x"),
+        wording = w
+      )
+      down <- Webhook.post(broken, NetGuard.Policy.allowAll, "Stui", send, wording = w)
+    } yield {
+      assertEquals(gone, (OutboxResult.Skip("HTTP 410"), Some(410)))
+      assertEquals(rej, (OutboxResult.Skip("内部"), None))
+      assertEquals(down, (OutboxResult.Retry("失敗"), None))
+    }
+  }
 }

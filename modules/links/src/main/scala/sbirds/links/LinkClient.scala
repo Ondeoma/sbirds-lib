@@ -2,12 +2,10 @@ package sbirds.links
 
 import cats.effect.*
 import cats.syntax.all.*
-import io.circe.Json
 import org.http4s.*
-import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
 import org.http4s.headers.Authorization
-import sbirds.auth.{Crypto, SecretBox}
+import sbirds.auth.{Crypto, OAuthToken, SecretBox}
 
 import java.time.Instant
 import java.util.UUID
@@ -74,7 +72,7 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
   /** サーバーから呼ぶ相手の URL. */
   def api(path: String): Uri = Uri.unsafeFromString(cfg.internalUrl.stripSuffix("/") + path)
 
-  private def basic = Authorization(BasicCredentials(cfg.clientId, cfg.clientSecret))
+  private def basic = OAuthToken.basic(cfg.clientId, cfg.clientSecret)
 
   def bearer(token: String): Authorization = Authorization(Credentials.Token(AuthScheme.Bearer, token))
 
@@ -104,7 +102,7 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
   /** 許可の画面からの戻り: state を取り出す（1回だけ. 期限切れなら None）. (ユーザー, verifier, 戻り先). */
   def takeState(state: String): IO[Option[(UUID, String, String)]] = store.takeState(state, provider)
 
-  /** 認可コードをトークンに替えて保存する. */
+  /** 認可コードをトークンに替えて保存する（トークンの入口は {internalUrl}/oauth/token. クライアントの認証は Basic）. */
   def exchange(uid: UUID, code: String, verifier: String, redirectUri: String): IO[Boolean] = {
     val form = UrlForm(
       "grant_type" -> "authorization_code",
@@ -112,12 +110,10 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
       "redirect_uri" -> redirectUri,
       "code_verifier" -> verifier
     )
-    http.run(Request[IO](Method.POST, api("/oauth/token")).withEntity(form).putHeaders(basic))
-      .use(r =>
-        if r.status.isSuccess then r.as[Json].map(_.hcursor.get[String]("access_token").toOption) else IO.pure(None)
-      )
-      .timeout(15.seconds).handleError(_ => None)
-      .flatMap(_.traverse(t => store.saveToken(uid, provider, box.encrypt(t, context(uid)))).map(_.isDefined))
+    OAuthToken.send(http, api("/oauth/token"), form, Some(basic), 15.seconds).flatMap {
+      case Right(t) => store.saveToken(uid, provider, box.encrypt(t.access, context(uid))).as(true)
+      case Left(_) => IO.pure(false)
+    }
   }
 
   /** 連携をやめる（相手のトークンも失効させる. 相手に届かなくても、こちらでは消す）. */

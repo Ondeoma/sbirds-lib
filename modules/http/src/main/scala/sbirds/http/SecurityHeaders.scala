@@ -54,8 +54,7 @@ object SecurityHeaders {
    * 画面の CSP の connect-src に足す.
    */
   lazy val ssoOrigin: Option[String] =
-    sys.env.get("OIDC_ISSUER").flatMap(u => scala.util.Try(java.net.URI.create(u)).toOption)
-      .filter(u => u.getScheme != null && u.getAuthority != null).map(u => s"${u.getScheme}://${u.getAuthority}")
+    sys.env.get("OIDC_ISSUER").flatMap(Spa.origin)
 
   /** 1つの応答に付ける. */
   def add(r: Response[IO], p: Policy): Response[IO] = {

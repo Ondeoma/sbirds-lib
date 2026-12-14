@@ -175,4 +175,49 @@ object Spa {
       val d = MessageDigest.getInstance("SHA-256").digest(m.group(1).getBytes(StandardCharsets.UTF_8))
       s"'sha256-${Base64.getEncoder.encodeToString(d)}'"
     }.toList
+
+  /**
+   * 画面（index.html）の CSP. スクリプトは自分のサイトのものと、index.html に直接書いたもの（ハッシュで許す）と rum だけ.
+   * rum は skorimako のブラウザの観測（RUM）のオリジン（`RumRoutes.origin`. 読み込みと送信を許す）.
+   * 送信は自分のサイト・rum・IdP（`SecurityHeaders.ssoOrigin`）に限る.
+   *
+   * @param idp            img-src に足すオリジン（ヘッダーのロゴ・アイコンを出す IdP. `origin`・`httpOrigin` で作る）
+   * @param img            img-src の既定の値（回答の画面など外の画像を読ませないときは "'self' data: blob:"）
+   * @param afterImg       img-src の後ろに足すディレクティブ（"font-src 'self' data:" など）
+   * @param frameAncestors frame-ancestors の値（どのサイトの iframe にも入れる埋め込みの画面は "*"）
+   * @param formActionLast form-action を frame-ancestors の後ろに置く（並びはサービスの今の値に合わせる. 意味は変わらない）
+   */
+  def pageCsp(indexHtml: String,
+              rum: Option[String],
+              idp: Option[String] = None,
+              img: String = "'self' data: blob: https:",
+              afterImg: List[String] = Nil,
+              frameAncestors: String = "'none'",
+              formActionLast: Boolean = true): String = {
+    val frame = s"frame-ancestors $frameAncestors"
+    val form = "form-action 'self'"
+    (List(
+      "default-src 'self'",
+      ("script-src 'self'" :: inlineScriptHashes(indexHtml) ++ rum.toList).mkString(" "),
+      "style-src 'self' 'unsafe-inline'",
+      (s"img-src $img" :: idp.toList).mkString(" ")
+    ) ++ afterImg ++ List(
+      ("connect-src 'self'" :: rum.toList ++ SecurityHeaders.ssoOrigin.toList).mkString(" "),
+      "object-src 'none'",
+      "base-uri 'self'"
+    ) ++ (if formActionLast then List(frame, form) else List(form, frame))).mkString("; ")
+  }
+
+  /** URL のオリジン（scheme://host:port. 読めなければ None）. */
+  def origin(url: String): Option[String] =
+    scala.util.Try(java.net.URI.create(url)).toOption
+      .filter(u => u.getScheme != null && u.getAuthority != null).map(u => s"${u.getScheme}://${u.getAuthority}")
+
+  /**
+   * IdP が http（開発環境など）のときだけ、そのオリジン（https の画像は img-src の https: でもとから許している）.
+   * issuer は OIDC_ISSUER の値.
+   */
+  def httpOrigin(issuer: Option[String]): Option[String] =
+    issuer.flatMap(u => scala.util.Try(java.net.URI.create(u)).toOption)
+      .filter(u => u.getScheme == "http" && u.getAuthority != null).map(u => s"http://${u.getAuthority}")
 }

@@ -2,7 +2,7 @@ package sbirds.http
 
 import cats.effect.IO
 import org.http4s.*
-import org.http4s.headers.{Authorization, Location}
+import org.http4s.headers.{`Content-Type`, Authorization, Location}
 
 /** 要求・応答の小さな部品（*Routes の外でも使えるもの）. */
 object HttpParts {
@@ -26,5 +26,57 @@ object HttpParts {
     val r0 = Response[IO](Status.Found).putHeaders(Location(uri))
     val r = if noStore then r0.putHeaders("Cache-Control" -> "no-store") else r0
     cookie.fold(r)(r.addCookie)
+  }
+
+  /**
+   * 文字列の応答（JSON 以外. circe の EntityEncoder を import していても JSON の文字列にしないよう、Encoder を明示する）.
+   * charset は Content-Type に付ける文字コード（application/json など付けないときは None）.
+   */
+  def text(status: Status,
+           body: String,
+           media: MediaType = MediaType.text.plain,
+           charset: Option[Charset] = Some(Charset.`UTF-8`)): Response[IO] =
+    Response[IO](status).withEntity(body)(using EntityEncoder.stringEncoder)
+      .withContentType(charset.fold(`Content-Type`(media))(`Content-Type`(media, _)))
+
+  /** HTML の応答（UTF-8）. csp があれば Content-Security-Policy、noStore なら Cache-Control: no-store を付ける. */
+  def html(body: String,
+           status: Status = Status.Ok,
+           csp: Option[String] = None,
+           noStore: Boolean = false): Response[IO] = {
+    val r = text(status, body, MediaType.text.html)
+    val c = csp.fold(r)(v => r.putHeaders("Content-Security-Policy" -> v))
+    if noStore then c.putHeaders("Cache-Control" -> "no-store") else c
+  }
+
+  /** 画像の応答（ブラウザに種類を推測させず〈nosniff〉、中のスクリプトなどを動かさない〈CSP〉. JSON の変換に取られないようバイト列のまま返す）. */
+  def image(contentType: String,
+            data: Array[Byte],
+            cache: String = "private, max-age=31536000, immutable"): Response[IO] =
+    Response[IO](Status.Ok).withBodyStream(fs2.Stream.emits(data)).putHeaders(
+      `Content-Type`(MediaType.unsafeParse(contentType)),
+      "Cache-Control" -> cache,
+      "X-Content-Type-Options" -> "nosniff",
+      "Content-Security-Policy" -> "default-src 'none'"
+    )
+
+  /**
+   * Content-Disposition の値（RFC 6266）. 名前は filename* に RFC 5987 の UTF-8 で入れ、filename* を読まない相手向けに
+   * ASCII にした filename も併記する（ascii を渡せばそれを、省けば name の ASCII 以外・制御文字・" \\ を _ にしたもの）.
+   */
+  def contentDisposition(name: String, inline: Boolean = false, ascii: Option[String] = None): String = {
+    val plain = ascii.getOrElse(name).map(c => if c < 0x20 || c > 0x7e || c == '"' || c == '\\' then '_' else c)
+    s"""${if inline then "inline" else "attachment"}; filename="$plain"; filename*=UTF-8''${rfc5987(name)}"""
+  }
+
+  /** RFC 5987 の値（UTF-8 のバイトを、英数字と !#$&+-.^_`|~ 以外は %XX にする）. */
+  def rfc5987(s: String): String = {
+    val sb = new StringBuilder
+    s.getBytes(java.nio.charset.StandardCharsets.UTF_8).foreach { b =>
+      val c = (b & 0xff).toChar
+      if (c < 0x80 && c.isLetterOrDigit) || "!#$&+-.^_`|~".contains(c) then sb.append(c)
+      else sb.append(f"%%${b & 0xff}%02X")
+    }
+    sb.toString
   }
 }

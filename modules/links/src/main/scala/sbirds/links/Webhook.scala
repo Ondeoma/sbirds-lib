@@ -41,6 +41,18 @@ object Webhook {
     )
 
   /**
+   * 結果の文言（サービスごとに今の文言を保つために差し替えられる）.
+   * rejected: 宛先を断ったとき、gone: 410 のとき、failed: つながらなかった・時間切れのとき.
+   */
+  final case class Wording(
+    rejected: NetGuard.Rejected => String = _.message,
+    gone: String = "HTTP 410（送り先がもう受け付けていません）",
+    failed: Throwable => String = e => s"接続できませんでした（${e.getClass.getSimpleName}）")
+
+  /** 送った結果. body は応答の本文の先頭（postReading で読んだときだけ. 読まないときは空）. */
+  final case class Delivery(result: OutboxResult, status: Option[Int], body: String = "")
+
+  /**
    * 送る. 2xx は Sent、410（もう要らない）と宛先を断ったときは Skip、そのほかは Retry. 例外の文（内部のホスト名など）は残さない.
    * 応答の状態も返す（記録用）.
    */
@@ -48,19 +60,42 @@ object Webhook {
            policy: NetGuard.Policy,
            service: String,
            s: Send,
-           timeout: FiniteDuration = 15.seconds): IO[(OutboxResult, Option[Int])] =
+           timeout: FiniteDuration = 15.seconds,
+           wording: Wording = Wording()): IO[(OutboxResult, Option[Int])] =
+    deliver(http, policy, service, s, timeout, wording, 0).map(d => (d.result, d.status))
+
+  /** post と同じだが、応答の本文の先頭 maxBody バイトも返す（応答の text を返信に使うときなど）. */
+  def postReading(http: Client[IO],
+                  policy: NetGuard.Policy,
+                  service: String,
+                  s: Send,
+                  timeout: FiniteDuration = 15.seconds,
+                  wording: Wording = Wording(),
+                  maxBody: Int = 65536): IO[Delivery] =
+    deliver(http, policy, service, s, timeout, wording, maxBody)
+
+  private def deliver(http: Client[IO],
+                      policy: NetGuard.Policy,
+                      service: String,
+                      s: Send,
+                      timeout: FiniteDuration,
+                      wording: Wording,
+                      maxBody: Int): IO[Delivery] =
     request(service, s) match {
-      case Left(m) => IO.pure((OutboxResult.Skip(m), None))
+      case Left(m) => IO.pure(Delivery(OutboxResult.Skip(m), None))
       case Right(req) =>
         NetGuard.check(req.uri, policy).flatMap {
-          case Left(r) => IO.pure((OutboxResult.Skip(r.message), None))
+          case Left(r) => IO.pure(Delivery(OutboxResult.Skip(wording.rejected(r)), None))
           case Right(_) =>
-            http.run(req).use(r => IO.pure(r.status.code)).timeout(timeout).attempt.map {
-              case Right(c) if c >= 200 && c < 300 => (OutboxResult.Sent, Some(c))
-              case Right(410) => (OutboxResult.Skip("HTTP 410（送り先がもう受け付けていません）"), Some(410))
-              case Right(c) => (OutboxResult.Retry(s"HTTP $c"), Some(c))
-              case Left(r: NetGuard.Rejected) => (OutboxResult.Skip(r.message), None)
-              case Left(e) => (OutboxResult.Retry(s"接続できませんでした（${e.getClass.getSimpleName}）"), None)
+            http.run(req).use(r =>
+              if (maxBody <= 0) IO.pure(r.status.code -> "")
+              else r.body.take(maxBody.toLong).through(fs2.text.utf8.decode).compile.string.map(r.status.code -> _)
+            ).timeout(timeout).attempt.map {
+              case Right((c, b)) if c >= 200 && c < 300 => Delivery(OutboxResult.Sent, Some(c), b)
+              case Right((410, _)) => Delivery(OutboxResult.Skip(wording.gone), Some(410))
+              case Right((c, _)) => Delivery(OutboxResult.Retry(s"HTTP $c"), Some(c))
+              case Left(r: NetGuard.Rejected) => Delivery(OutboxResult.Skip(wording.rejected(r)), None)
+              case Left(e) => Delivery(OutboxResult.Retry(wording.failed(e)), None)
             }
         }
     }

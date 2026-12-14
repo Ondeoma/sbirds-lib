@@ -149,13 +149,15 @@ lazy val storage = (project in file("modules/storage"))
     )
   )
 
-// 兄弟のサービスとの OAuth 連携（トークンの保存・認可コードとの交換・失効）と、stui（チャット）への投稿
+// 兄弟のサービスとの OAuth 連携（トークンの保存・認可コードとの交換・失効・連携の入口・リンク先の名前）と、stui（チャット）への投稿
 lazy val links = (project in file("modules/links"))
   .settings(name := "sbirds-links")
-  .dependsOn(auth, db, net)
+  .dependsOn(auth, db, net, http)
   .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(
+      "org.http4s" %% "http4s-dsl" % http4sV,
+      "org.http4s" %% "http4s-circe" % http4sV,
       "org.tpolecat" %% "doobie-core" % doobieV,
       "org.tpolecat" %% "doobie-postgres" % doobieV
     )

@@ -55,6 +55,25 @@ object Errors {
     app.run(req).handleErrorWith(failed(req, code))
   }
 
+  /**
+   * 処理の中で起きた例外の応答. 本文が読めない・形が違う（MessageFailure）は badBody（パーサーの文は返さない）、
+   * それ以外は handle で unexpected（例外の文は返さず、コード付きでログにだけ残す）. HttpApp の一番外側に付ける.
+   * where を渡すと、MessageFailure の cause を付けず、where の文言だけをログに出す（パーサーの文言に本文の中身が入るのを避けるとき）.
+   */
+  def recovered(app: HttpApp[IO],
+                badBody: ErrorCode,
+                unexpected: ErrorCode,
+                where: Option[MessageFailure => String] = None): HttpApp[IO] = handle(
+    Kleisli(req =>
+      app.run(req).handleErrorWith {
+        case e: MessageFailure =>
+          respond(where.fold(AppError(badBody, None, Some(e)))(w => AppError(badBody, Some(w(e)))))
+        case e => IO.raiseError(e)
+      }
+    ),
+    unexpected
+  )
+
   private def failed(req: Request[IO], code: ErrorCode)(e: Throwable): IO[Response[IO]] = e match {
     case e: AppError => respond(e, Some(req))
     // 大きすぎる本文（MessageFailure の一種なので先に）

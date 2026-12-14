@@ -9,8 +9,8 @@ import doobie.postgres.implicits.*
 import java.time.Instant
 import java.util.UUID
 
-/** 連携する兄弟のサービスの、ユーザーごとのトークンと、認可の途中の state（テーブル integration_token など. マイグレーションは各サービス）。 */
-final class IntegrationTokenStore(xa: Transactor[IO]) {
+/** 連携する兄弟のサービスの、ユーザーごとのトークンと、認可の途中の state（テーブル integration_token など. マイグレーションは各サービス）. テストでは継いで DB を使わない版にできる. */
+class IntegrationTokenStore(xa: Transactor[IO]) {
 
   private def tx[A](c: ConnectionIO[A]): IO[A] = c.transact(xa)
 

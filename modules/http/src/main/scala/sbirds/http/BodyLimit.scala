@@ -3,13 +3,19 @@ package sbirds.http
 import cats.data.OptionT
 import cats.effect.*
 import org.http4s.*
-import sbirds.shared.{AppError, ErrorCode, LibErrorCode}
+import sbirds.shared.{AppError, Bytes, ErrorCode, LibErrorCode}
 
 /**
  * リクエストの本文の大きさの上限（大きすぎる本文でメモリを使い切らせない）.
  * Content-Length が上限を超えていれば読まずに断り、Content-Length のない（chunked の）本文も数えて、超えたところで止める.
  */
 object BodyLimit {
+
+  /** [[limited]] の要求の本文が上限を超えたときに投げる. */
+  final class TooLarge(val max: Long) extends RuntimeException(s"本文が大きすぎます（上限 ${Bytes.format(max)}）")
+
+  /** 本文が max を超えたら TooLarge を投げて止まる要求にする（[[request]] の TooLarge 版）. */
+  def limited(req: Request[IO], max: Long): Request[IO] = request(req, max)(new TooLarge(max))
 
   /**
    * 本文が max を超えたら tooLarge を投げて止まる要求にする（1つのルートの中で、本文を読む前に掛ける）.

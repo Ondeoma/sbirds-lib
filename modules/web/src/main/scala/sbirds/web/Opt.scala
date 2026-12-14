@@ -29,11 +29,7 @@ object Formats {
   /** 名前の頭文字（アイコンの画像がないときに出す）. */
   def initials(name: String): String = name.trim.take(1)
 
-  /** バイト数（1.2 KB など）. */
-  def bytes(n: Long): String =
-    if (n < 1024) s"$n B"
-    else if (n < 1024L * 1024) f"${n / 1024.0}%.1f KB"
-    else if (n < 1024L * 1024 * 1024) f"${n / 1024.0 / 1024.0}%.1f MB"
-    else f"${n / 1024.0 / 1024.0 / 1024.0}%.2f GB"
+  /** バイト数（1.2 KB など. sbirds.shared.Bytes）. */
+  def bytes(n: Long): String = sbirds.shared.Bytes.format(n)
 
 }
