@@ -20,6 +20,44 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.28（ID トークンを持たない）
+
+API の形が変わる（各サービスで直す）。
+
+- ID トークンそのものはセッションに持たない。持つのは `LoginResult.sessionClaims`（`AppNames.claimsOf`. iss・aud・sub とアプリの名前・ロゴだけの JSON）。
+  読むのは `AppNames.fromStored`（`SessionCookie.appNames` が使う. 前の版が持った ID トークンも読める）。
+- `OidcClient.logoutUri(postLogout)`・`OidcLoginFlow.logoutRedirect(oidc, postLogout, fallback)`: `id_token_hint` を渡さず、`client_id` で知らせる。
+  `OidcClient.MaxIdTokenHint` を消した。
+- `SessionCookie.revoke(req)(delete: Array[Byte] => IO[Unit]): IO[ResponseCookie]`（ID トークンを返さない）。
+- `Csrf.Policy` の `hostFallback`・`trustFetchSite` を消した（Origin・Referer は PUBLIC_URL のオリジンとだけ照合する. 両環境の本番に別名が無いことを確かめた）。
+- `Env.bindHost(devLogin)` の前の名前（legacy. `HTTP_BIND` など）を消した。`BIND_HOST` だけを読む。
+- `Identity.authTime`（ID トークンの `auth_time`）を足した。再認証を求めるときは、認可の要求に `max_age` を付け（`authorizationUri` の extra）、戻ってきた `authTime` を確かめる。
+- 各サービスの移し替え（Flyway）の例。複数台を順に入れ替える間も古い版が動くよう、`id_token` の列は消さずに空にし、
+  要る項目を新しい列 `sso_claims` に移す（古い版が入れ替えの間に書いた `id_token` は、次の版で列ごと消す）:
+  ```sql
+  -- ID トークンそのものを持たず、アプリの一覧・アカウントの確かめに要る項目（iss・aud・sub・sbirds_*）だけを sso_claims に持つ.
+  -- 古い版と同時に動く間も壊れないよう、id_token の列は残して空にする（次の版で消す）
+  alter table session add column sso_claims text;
+  do $$
+  declare r record; p jsonb;
+  begin
+    for r in select token_hash, id_token from session where id_token is not null loop
+      begin
+        p := convert_from(decode(rpad(translate(split_part(r.id_token, '.', 2), '-_', '+/'),
+               ((length(split_part(r.id_token, '.', 2)) + 3) / 4) * 4, '='), 'base64'), 'UTF8')::jsonb;
+        update session set sso_claims = jsonb_strip_nulls(jsonb_build_object(
+          'iss', p->'iss', 'aud', p->'aud', 'sub', p->'sub', 'sbirds_apps', p->'sbirds_apps', 'sbirds_app', p->'sbirds_app',
+          'sbirds_logos', p->'sbirds_logos', 'sbirds_app_logo', p->'sbirds_app_logo'))::text, id_token = null
+        where token_hash = r.token_hash;
+      exception when others then
+        update session set id_token = null where token_hash = r.token_hash;
+      end;
+    end loop;
+  end $$;
+  ```
+  読むときは `select coalesce(sso_claims, id_token) …`（入れ替えの間に古い版が id_token に書いたセッションも、`AppNames.fromStored` で読める）。
+  次の版で、残った id_token を同じ SQL で移してから `alter table session drop column id_token;` を足し、読み取りを sso_claims だけに戻す。
+
 ### v0.5.27（移す前の挙動を保つための切り替えを消す）
 
 API の形が変わる（下の引数を渡しているサービスは、その引数を外す）。どれも一番厳しい値に揃えた。
@@ -57,7 +95,7 @@ API の形が変わる（下の引数を渡しているサービスは、その�
   - ML-DSA（FIPS 204. 量子耐性）は JOSE の下書き（draft-ietf-cose-dilithium）の形: alg `ML-DSA-65` など、JWK は `kty: AKP` と `pub`。
   - JWK に `alg` があれば header の alg と一致を必須にした。一覧に無い方式・none は断る。
 - `Jws.verify` は公開鍵の方式を `Jose.verify` に任せる（HS* だけ自分で確かめる）。ML-DSA の id_token・知らせも確かめられる。
-- `OidcClient.logoutUri`: 2048 文字を超える id_token（ML-DSA など）は `id_token_hint` に入れず、`client_id` だけで知らせる。
+- `OidcClient.logoutUri`: 2048 文字を超える id_token（ML-DSA など）は `id_token_hint` に入れず、`client_id` だけで知らせる（v0.5.28 からは常に `client_id` だけ）。
 - `DevIdp`・`FakeIdp` で方式を選べる（`DEVIDP_ALG`・`new FakeIdp(alg = JwsAlg.MlDsa65)`）。
 
 ### v0.5.25（秘密の値の暗号化の v2）
@@ -276,7 +314,6 @@ ScanningBlobStore.check(ClamdScanner(cfg), cfg.onFail, path, "名前") // BlobSt
 
 - `BIND_HOST` があればその値（IP アドレスかホスト名。それ以外は Left）。
 - 無ければ、開発用のログインのときは `127.0.0.1`（外から届かないように）、それ以外は `0.0.0.0`（`Env.Loopback`・`Env.AnyHost`）。
-- 別の名前も読むときは後ろに並べると、`BIND_HOST` が無いときに順に読みます（`bindHost(devLogin, "HTTP_BIND")`）。
 
 ### 画面の配信とヘルスチェック（`Spa`・`Health`）
 
@@ -386,8 +423,6 @@ Cookie のセッションで状態を変える要求が、自分の画面から�
 | `origin` | （必須。`headerOnly` では None） | 自分のオリジン（PUBLIC_URL）。Sec-Fetch-Site が same-site・cross-site なら断る。Origin（なければ Referer）が自分のオリジンでなければ断る（`null` も断る）。どれもなければ、Cookie の無い要求だけ（ブラウザ以外として）通す |
 | `header` | None | 画面が付ける専用のヘッダー（`X-Skaka` など）。Some なら、それがない要求を断る |
 | `devLocalhost` | false | 開発中（DEV_LOGIN）だけ true: http の手元のホスト（localhost・127.0.0.1・[::1]・*.localhost。ポートは何でも）も自分の画面として扱う |
-| `hostFallback` | false | Origin が「自分のオリジンと同じスキーム + 要求の Host ヘッダー」なら通す |
-| `trustFetchSite` | false | Sec-Fetch-Site が same-origin・none なら Origin・Referer を照合しない |
 
 「どの要求を確かめるか」（Cookie のセッションのときだけ・Bearer でなければいつも、など）は認証の作りで決まるので、各サービスが決めます。
 
@@ -574,9 +609,9 @@ def fromRequest(req: Request[IO]) = HttpParts.bearer(req).filter(ApiKeys.looksLi
   case Some(key) => …
   case None => cookie.hash(req) match { case Some(h) => users.findSession(h, Instant.now())…; case None => IO.pure(None) }
 }
-def issue(user: User, idToken: Option[String] = None) = cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, idToken))
-def appNames(req: Request[IO]) = cookie.appNames(req)(users.sessionIdToken)
-def revoke(req: Request[IO]) = cookie.revoke(req)(users.deleteSession)
+def issue(user: User, claims: Option[String] = None) = cookie.issue((hash, expires) => users.createSession(hash, user.id, expires, claims))  // claims は LoginResult.sessionClaims
+def appNames(req: Request[IO]) = cookie.appNames(req)(users.sessionClaims)
+def revoke(req: Request[IO]) = cookie.revoke(req)(users.deleteSession)   // deleteSession: Array[Byte] => IO[Unit]
 
 // AuthRoutes: login・callback・logout
 private def getAuthLogin(req: Request[IO]) = OidcLoginFlow.login(flow)(req)
@@ -597,7 +632,7 @@ private val flow = new OidcLoginFlow.Host[LoginResult] {
   }
   def loggedIn(req: Request[IO], res: LoginResult, back: String) = …upsert → 無効の確認 → sessions.issue → redirect(back, Some(cookie))…
 }
-OidcLoginFlow.logoutRedirect(oidc, idToken, s"${cfg.publicUrl}/", fallback = "/")   // IdP の end_session の URL（なければ fallback）
+OidcLoginFlow.logoutRedirect(oidc, s"${cfg.publicUrl}/", fallback = "/")   // IdP の end_session の URL（client_id で知らせる. なければ fallback）
 ```
 
 `StateCookie` の引数でサービスごとの今の値を渡します: `maxAge`（600 か 900）、`path`（既定 `/auth`）。

@@ -1,6 +1,7 @@
 package sbirds.http
 
 import cats.effect.IO
+import cats.syntax.all.*
 import org.http4s.*
 import sbirds.auth.{AppNames, Crypto}
 
@@ -12,9 +13,9 @@ import scala.concurrent.duration.FiniteDuration
  * 保存・検索・削除は各サービスの UserStore の関数を受け取る（主体の型はサービスごとに違うので、ここでは扱わない）.
  * {{{
  * private val cookie = new SessionCookie(cfg.cookieName, cfg.cookieSecure, cfg.sessionTtl)
- * def issue(user: User, idToken: Option[String]) = cookie.issue((hash, exp) => users.createSession(hash, user.id, exp, idToken))
+ * def issue(user: User, claims: Option[String]) = cookie.issue((hash, exp) => users.createSession(hash, user.id, exp, claims))
  * def revoke(req: Request[IO]) = cookie.revoke(req)(users.deleteSession)
- * def appNames(req: Request[IO]) = cookie.appNames(req)(users.sessionIdToken)
+ * def appNames(req: Request[IO]) = cookie.appNames(req)(users.sessionClaims)
  * }}}
  */
 final class SessionCookie(val name: String, secure: Boolean, ttl: FiniteDuration) {
@@ -37,20 +38,17 @@ final class SessionCookie(val name: String, secure: Boolean, ttl: FiniteDuration
     save(Crypto.sha256(token), Instant.now().plusSeconds(ttl.toSeconds)).as(cookie(token, ttl.toSeconds))
   }
 
-  /**
-   * セッションを消す. delete はハッシュのセッションを消して、IdP からもログアウトするための id_token（あれば）を返す.
-   * 返すのは (id_token, Cookie を消す指示).
-   */
-  def revoke(req: Request[IO])(delete: Array[Byte] => IO[Option[String]]): IO[(Option[String], ResponseCookie)] =
-    hash(req) match {
-      case Some(h) => delete(h).map(_ -> expired)
-      case None => IO.pure(None -> expired)
-    }
+  /** セッションを消す（delete はハッシュのセッションを消す）. 返すのは Cookie を消す指示. */
+  def revoke(req: Request[IO])(delete: Array[Byte] => IO[Unit]): IO[ResponseCookie] =
+    hash(req).traverse_(delete).as(expired)
 
-  /** sbirds のアプリの表示名（ログインしたときの ID トークンにある. API キーや開発用のログインでは空）. */
-  def appNames(req: Request[IO])(idToken: Array[Byte] => IO[Option[String]]): IO[Map[String, String]] =
+  /**
+   * sbirds のアプリの表示名（ログインしたときに LoginResult.sessionClaims をセッションに持っておく. API キーや開発用のログインでは空）.
+   * stored はハッシュのセッションに持った値を返す.
+   */
+  def appNames(req: Request[IO])(stored: Array[Byte] => IO[Option[String]]): IO[Map[String, String]] =
     hash(req) match {
-      case Some(h) => idToken(h).map(_.fold(Map.empty)(AppNames.fromIdToken))
+      case Some(h) => stored(h).map(_.fold(Map.empty)(AppNames.fromStored))
       case None => IO.pure(Map.empty)
     }
 }

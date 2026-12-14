@@ -42,4 +42,26 @@ class AppNamesSpec extends munit.FunSuite {
     assertEquals(AppNames.fromClaims(Json.obj("sub" -> "x".asJson)), Map.empty[String, String])
     assertEquals(AppNames.fromIdToken("壊れた値"), Map.empty[String, String])
   }
+
+  test("セッションに持つのは要る項目だけで、前の版が持った ID トークンも読める") {
+    val enc = java.util.Base64.getUrlEncoder.withoutPadding()
+    def b64(j: Json) = enc.encodeToString(j.noSpaces.getBytes("UTF-8"))
+    val claims = Json.obj(
+      "iss" -> "https://idp".asJson,
+      "aud" -> "skea".asJson,
+      "sub" -> "u1".asJson,
+      "email" -> "y@example.com".asJson,
+      "nonce" -> "n1".asJson,
+      "sbirds_apps" -> Map("stui" -> "チャット").asJson
+    )
+    val jwt = b64(Json.obj("alg" -> "ML-DSA-65".asJson)) + "." + b64(claims) + ".sig"
+    val stored = AppNames.claimsOf(jwt)
+    val kept = io.circe.parser.parse(stored).toOption.flatMap(_.asObject).map(_.keys.toSet)
+    assertEquals(kept, Some(Set("iss", "aud", "sub", "sbirds_apps")))
+    assert(!stored.contains("sig") && !stored.contains("y@example.com"))
+    assertEquals(AppNames.fromStored(stored), AppNames.fromIdToken(jwt))
+    assertEquals(AppNames.fromStored(stored).get("stui"), Some("チャット"))
+    assertEquals(AppNames.claimsOf("壊れた値"), "{}")
+    assertEquals(AppNames.fromStored("{}"), Map.empty[String, String])
+  }
 }

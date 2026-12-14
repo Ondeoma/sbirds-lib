@@ -51,7 +51,8 @@ object IdToken {
       // 文字列（"true"）で返す IdP もある
       val verified = c.get[Boolean]("email_verified").toOption
         .orElse(c.get[String]("email_verified").toOption.map(_.equalsIgnoreCase("true")))
-      Identity(sub, email, name, groups, c.get[String]("picture").toOption, verified)
+      val authTime = c.get[Long]("auth_time").toOption.map(java.time.Instant.ofEpochSecond)
+      Identity(sub, email, name, groups, c.get[String]("picture").toOption, verified, authTime)
     }
   }
 }

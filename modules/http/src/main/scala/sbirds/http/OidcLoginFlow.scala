@@ -169,9 +169,6 @@ object OidcLoginFlow {
   }
 
   /** ログアウトの後に画面が移る先: IdP の end_session の URL（OIDC でログインしていたとき）. なければ fallback. */
-  def logoutRedirect(oidc: Option[OidcClient],
-                     idToken: Option[String],
-                     postLogout: String,
-                     fallback: String = "/"): IO[String] =
-    oidc.flatTraverse(_.logoutUri(idToken, postLogout)).map(_.fold(fallback)(_.renderString))
+  def logoutRedirect(oidc: Option[OidcClient], postLogout: String, fallback: String = "/"): IO[String] =
+    oidc.flatTraverse(_.logoutUri(postLogout)).map(_.fold(fallback)(_.renderString))
 }

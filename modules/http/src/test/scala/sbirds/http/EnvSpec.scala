@@ -38,16 +38,11 @@ class EnvSpec extends munit.FunSuite {
     assert(env("DEV_LOGIN" -> "TRUE").devLogin("http://192.168.1.10:8090").isLeft)
   }
 
-  test("bindHost: BIND_HOST → 古い名前の順に読み、無ければ開発用のログインかで決める") {
+  test("bindHost: BIND_HOST を読み、無ければ開発用のログインかで決める（前の名前の HTTP_BIND は読まない）") {
     assertEquals(env().bindHost(devLogin = false).map(_.toString), Right("0.0.0.0"))
     assertEquals(env().bindHost(devLogin = true).map(_.toString), Right("127.0.0.1"))
     assertEquals(env("BIND_HOST" -> "10.0.0.5").bindHost(devLogin = true).map(_.toString), Right("10.0.0.5"))
-    assertEquals(env("HTTP_BIND" -> "::1").bindHost(false, "HTTP_BIND").map(_.toString), Right("::1"))
-    assertEquals(
-      env("BIND_HOST" -> "127.0.0.1", "HTTP_BIND" -> "0.0.0.0").bindHost(false, "HTTP_BIND").map(_.toString),
-      Right("127.0.0.1")
-    )
-    assertEquals(env("HTTP_BIND" -> "a b").bindHost(false, "HTTP_BIND"), Left("HTTP_BIND は IP アドレスかホスト名で書いてください"))
+    assertEquals(env("BIND_HOST" -> "a b").bindHost(false), Left("BIND_HOST は IP アドレスかホスト名で書いてください"))
     assert(env("HTTP_BIND" -> "10.0.0.5").bindHost(false).map(_.toString) == Right("0.0.0.0"))
   }
 

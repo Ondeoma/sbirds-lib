@@ -8,7 +8,8 @@ import io.circe.Json
  * `sbirds_logos`（slug → ロゴの URL）・`sbirds_app_logo`（自身のロゴの URL）を入れる.
  * ロゴは同じ Map に `_logo:<slug>`・`_logo:_self` のキーで入れる（画面の sbirds.web.AppNames が読む）.
  * アカウントの確認に使う iss・aud・sub も `_sso:iss`・`_sso:aud`・`_sso:sub` のキーで入れる.
- * 各サービスはログインのときに保存した ID トークンから読み、/api/me で画面に渡す.
+ * 各サービスは、ログインのときに ID トークンから要る項目だけを抜き出して（claimsOf. LoginResult.sessionClaims）セッションに持ち、
+ * fromStored で読んで /api/me で画面に渡す. ID トークンそのものは持たない.
  */
 object AppNames {
 
@@ -19,6 +20,20 @@ object AppNames {
 
   /** ロゴの URL のキーの頭（`_logo:stui`・`_logo:_self`） */
   val LogoPrefix = "_logo:"
+
+  /** セッションに持つ項目（ID トークンのクレームのうち、これだけ）. */
+  val StoredClaims: List[String] = List("iss", "aud", "sub", AppsClaim, SelfClaim, LogosClaim, SelfLogoClaim)
+
+  /** ID トークンから、セッションに持つ項目だけを JSON にする（署名・メールアドレスなどは捨てる. 読めなければ "{}"）. */
+  def claimsOf(idToken: String): String =
+    IdToken.decodeClaims(idToken).toOption.flatMap(_.asObject).fold("{}")(o =>
+      Json.fromFields(StoredClaims.flatMap(k => o(k).map(k -> _))).noSpaces
+    )
+
+  /** セッションに持った値から表示名を読む（claimsOf の JSON. 前の版が持った ID トークンそのものも読む）. */
+  def fromStored(stored: String): Map[String, String] =
+    if stored.trim.startsWith("{") then io.circe.parser.parse(stored).fold(_ => Map.empty, fromClaims)
+    else fromIdToken(stored)
 
   /** ID トークン（JWT）から表示名を読む（読めなければ空）. self は SelfKey の名前で入れる. */
   def fromIdToken(idToken: String): Map[String, String] =

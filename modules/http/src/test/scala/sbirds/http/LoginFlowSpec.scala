@@ -101,7 +101,9 @@ class LoginFlowSpec extends CatsEffectSuite {
       c <- sc.issue((h, exp) => saved.set(Some(Crypto.hex(h) -> exp)))
       s <- saved.get
       req = Request[IO](Method.GET, uri"/").addCookie(RequestCookie("svc_session", c.content))
-      rev <- sc.revoke(req)(h => IO.pure(Option.when(Crypto.hex(h) == s.get._1)("idtoken")))
+      deleted <- Ref.of[IO, Option[String]](None)
+      rev <- sc.revoke(req)(h => deleted.set(Some(Crypto.hex(h))))
+      gone <- deleted.get
       none <- sc.revoke(Request[IO](Method.GET, uri"/"))(_ => IO.raiseError(new Exception("呼ばれない")))
       names <- sc.appNames(Request[IO](Method.GET, uri"/"))(_ => IO.raiseError(new Exception("呼ばれない")))
     } yield {
@@ -112,9 +114,9 @@ class LoginFlowSpec extends CatsEffectSuite {
       )
       assert(c.httpOnly && c.secure)
       assertEquals(sc.token(req), Some(c.content))
-      assertEquals(rev._1, Some("idtoken"))
-      assertEquals((rev._2.content, rev._2.maxAge), ("", Some(0L)))
-      assertEquals(none._1, None)
+      assertEquals(gone, s.map(_._1))
+      assertEquals((rev.content, rev.maxAge), ("", Some(0L)))
+      assertEquals(none.maxAge, Some(0L))
       assertEquals(names, Map.empty[String, String])
     }
   }
@@ -281,7 +283,7 @@ class LoginFlowSpec extends CatsEffectSuite {
   }
 
   test("logoutRedirect: OIDC を設定していなければ fallback") {
-    OidcLoginFlow.logoutRedirect(None, Some("t"), "https://svc.example/", "/login?loggedOut=1")
+    OidcLoginFlow.logoutRedirect(None, "https://svc.example/", "/login?loggedOut=1")
       .map(assertEquals(_, "/login?loggedOut=1"))
   }
 }

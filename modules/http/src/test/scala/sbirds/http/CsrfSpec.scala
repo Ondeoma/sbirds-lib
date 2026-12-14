@@ -51,7 +51,7 @@ class CsrfSpec extends CatsEffectSuite {
     assert(Csrf.foreign(post("Sec-Fetch-Site" -> "same-site"), strict))
     assert(Csrf.foreign(post("Sec-Fetch-Site" -> "cross-site"), strict))
     assert(Csrf.foreign(post("Origin" -> "https://app.example.com", "Sec-Fetch-Site" -> "cross-site"), strict))
-    // Sec-Fetch-Site が same-origin でも、Origin が違えば断る（trustFetchSite でなければ）
+    // Sec-Fetch-Site が same-origin でも、Origin が違えば断る
     assert(Csrf.foreign(post("Origin" -> "https://evil.example", "Sec-Fetch-Site" -> "same-origin"), strict))
   }
 
@@ -75,21 +75,13 @@ class CsrfSpec extends CatsEffectSuite {
     assert(Csrf.fromOwnScreen(post("Origin" -> "http://app.localhost:5173"), dev))
   }
 
-  test("hostFallback: Origin が Host ヘッダーと同じなら通す") {
-    val p = strict.copy(hostFallback = true)
-    assert(Csrf.fromOwnScreen(post("Origin" -> "https://alias.example.net", "Host" -> "alias.example.net"), p))
-    assert(Csrf.foreign(post("Origin" -> "https://evil.example", "Host" -> "alias.example.net"), p))
+  test("PUBLIC_URL と違う名前（Host ヘッダー）から開いた画面・Sec-Fetch-Site が same-origin でも、Origin が違えば断る") {
     assert(Csrf.foreign(post("Origin" -> "https://alias.example.net", "Host" -> "alias.example.net"), strict))
-    // スキームは自分のオリジンと同じでなければ通さない
-    assert(Csrf.foreign(post("Origin" -> "http://alias.example.net", "Host" -> "alias.example.net"), p))
-  }
-
-  test("trustFetchSite: Sec-Fetch-Site が same-origin・none なら Origin を照合しない. なければ Origin を照合する") {
-    val p = strict.copy(trustFetchSite = true)
-    assert(Csrf.fromOwnScreen(post("Origin" -> "https://alias.example.net", "Sec-Fetch-Site" -> "same-origin"), p))
-    assert(Csrf.foreign(post("Origin" -> "https://app.example.com", "Sec-Fetch-Site" -> "same-site"), p))
-    assert(Csrf.foreign(post("Origin" -> "https://evil.example"), p))
-    assert(Csrf.fromOwnScreen(post("Origin" -> "https://app.example.com"), p))
+    assert(Csrf.foreign(post("Origin" -> "https://alias.example.net", "Sec-Fetch-Site" -> "same-origin"), strict))
+    assert(Csrf.foreign(
+      post("Origin" -> "http://192.168.0.5:8080", "Host" -> "192.168.0.5:8080", "Sec-Fetch-Site" -> "same-origin"),
+      strict
+    ))
   }
 
   test("専用のヘッダー: headerOnly はヘッダーの有無だけ. withHeader は両方を確かめる") {

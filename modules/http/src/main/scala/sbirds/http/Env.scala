@@ -31,14 +31,11 @@ class Env(read: String => Option[String]) {
 
   /**
    * 待ち受けるアドレス（BIND_HOST）. 無ければ、開発用のログインのときは 127.0.0.1（外から届かないように）、それ以外は 0.0.0.0.
-   * 別の名前（HTTP_BIND など）も読むときは legacy に並べると、BIND_HOST が無いときに順に読む.
    * IP アドレスかホスト名でなければ Left.
    */
-  def bindHost(devLogin: Boolean, legacy: String*): Either[String, Host] = ("BIND_HOST" +: legacy).iterator.flatMap(n =>
-    opt(n).map(n -> _)
-  ).nextOption() match {
+  def bindHost(devLogin: Boolean): Either[String, Host] = opt("BIND_HOST") match {
     case None => Right(if devLogin then Env.Loopback else Env.AnyHost)
-    case Some((n, h)) => Host.fromString(h).toRight(s"$n は IP アドレスかホスト名で書いてください")
+    case Some(h) => Host.fromString(h).toRight("BIND_HOST は IP アドレスかホスト名で書いてください")
   }
 
   /**

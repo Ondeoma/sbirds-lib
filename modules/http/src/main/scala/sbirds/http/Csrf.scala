@@ -34,16 +34,12 @@ object Csrf {
    * @param origin         自分のオリジン（PUBLIC_URL. パスが付いていてもよい）. None ならオリジンは照合しない（専用のヘッダーだけのサービス）.
    * @param header         画面が付ける専用のヘッダーの名前（X-Skaka など）. Some なら、そのヘッダーがない要求を断る.
    * @param devLocalhost   開発中（DEV_LOGIN）だけ true: http://localhost・http://127.0.0.1（ポートは何でも）の Origin・Referer も自分の画面として扱う.
-   * @param hostFallback   Origin が「自分のオリジンと同じスキーム + 要求の Host ヘッダー」なら自分の画面として扱う（PUBLIC_URL と違う名前で開かれる構成）.
-   * @param trustFetchSite Sec-Fetch-Site が same-origin・none なら、Origin・Referer を照合しない.
    * 確かめないメソッドは Safe（GET・HEAD）に決まっている. Cookie の付いた要求に Origin・Referer・Sec-Fetch-Site が1つも無ければ断る
    * （Cookie の無い要求〈curl などブラウザ以外〉は通す）.
    */
   final case class Policy(origin: Option[String],
                           header: Option[String] = None,
-                          devLocalhost: Boolean = false,
-                          hostFallback: Boolean = false,
-                          trustFetchSite: Boolean = false) {
+                          devLocalhost: Boolean = false) {
     private[http] val own: Option[String] = origin.map(u => originOf(u).getOrElse(u.trim.toLowerCase))
     private[http] val headerName: Option[CIString] = header.map(CIString(_))
     def withHeader(name: String): Policy = copy(header = Some(name))
@@ -94,14 +90,10 @@ object Csrf {
   private def sameOrigin(req: Request[IO], policy: Policy, own: String): Boolean = {
     def mine(value: String): Boolean =
       originOf(value).contains(own) ||
-        (policy.devLocalhost && isDevLocal(value)) ||
-        (policy.hostFallback && header(req, "Host").exists(h =>
-          originOf(value).contains(own.takeWhile(_ != ':') + "://" + h.toLowerCase)
-        ))
+        (policy.devLocalhost && isDevLocal(value))
     val site = header(req, "Sec-Fetch-Site").map(_.toLowerCase)
     val siteOk = site.forall(v => v == "same-origin" || v == "none")
     if !siteOk then false
-    else if policy.trustFetchSite && site.isDefined then true
     else
       (header(req, "Origin"), header(req, "Referer")) match {
         case (Some(o), _) => mine(o)
