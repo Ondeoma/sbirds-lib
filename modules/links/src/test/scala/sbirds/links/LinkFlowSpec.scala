@@ -78,6 +78,7 @@ class LinkFlowSpec extends CatsEffectSuite {
     def link(p: String) = Option.when(p == "stui")(l)
     def withUser(req: Request[IO])(f: UUID => IO[Response[IO]]) = f(me)
     def notConfigured(p: String) = NotFound()
+    def subOf(uid: UUID) = IO.pure(None)
     override def onConnected(uid: UUID, p: String) = connected.update(_ + 1)
   }
 

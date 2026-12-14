@@ -169,16 +169,19 @@ object StuiClient {
         http.run(Request[IO](Method.POST, u).withEntity(hookBody(text, username, icon))).use(r =>
           IO.pure(r.status.code)
         )
-          .timeout(timeout).attempt.map {
-            case Right(code) if code >= 200 && code < 300 => (OutboxResult.Sent, Some(code))
-            case Right(404) =>
-              (OutboxResult.Skip("stui の受信 Webhook が見つかりません（消されたかもしれません. URL を設定し直してください）"), Some(404))
-            case Right(403) => (OutboxResult.Skip("このチャンネルには投稿できません（アーカイブされたかもしれません）"), Some(403))
-            case Right(code) => (OutboxResult.Retry(s"HTTP $code"), Some(code))
+          .timeout(timeout).attempt.flatMap {
             // 送り先を確かめるクライアントが断った（送り直しても同じ）
-            case Left(r: NetGuard.Rejected) => (OutboxResult.Skip(r.message), None)
-            // 例外の文（内部のホスト名など）は残さない
-            case Left(e) => (OutboxResult.Retry(s"stui に接続できませんでした（${e.getClass.getSimpleName}）"), None)
+            case Left(r: NetGuard.Rejected) => Webhook.logRejected(r).as((OutboxResult.Skip(r.message), None))
+            case other =>
+              IO.pure(other match {
+                case Right(code) if code >= 200 && code < 300 => (OutboxResult.Sent, Some(code))
+                case Right(404) =>
+                  (OutboxResult.Skip("stui の受信 Webhook が見つかりません（消されたかもしれません. URL を設定し直してください）"), Some(404))
+                case Right(403) => (OutboxResult.Skip("このチャンネルには投稿できません（アーカイブされたかもしれません）"), Some(403))
+                case Right(code) => (OutboxResult.Retry(s"HTTP $code"), Some(code))
+                // 例外の文（内部のホスト名など）は残さない
+                case Left(e) => (OutboxResult.Retry(s"stui に接続できませんでした（${e.getClass.getSimpleName}）"), None)
+              })
           }
     }
 }

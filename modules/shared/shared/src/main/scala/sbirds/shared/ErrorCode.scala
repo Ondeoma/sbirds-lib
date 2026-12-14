@@ -58,6 +58,11 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
       "保存した秘密の値を開けませんでした（APP_SECRET を変えたなら、前の値を APP_SECRET_PREVIOUS に入れてください）"
     )
   case SecretRewrapFailed extends LibErrorCode("SBL-9602", 500, "保存した秘密の値を、今の鍵に書き直せませんでした")
+  case LinkAccountMismatch
+    extends LibErrorCode("SBL-1008", 409, "連携を始めた利用者と、連携先で許可した利用者が違うため、トークンを失効させて保存しませんでした")
+  case LinkStoredMismatch
+    extends LibErrorCode("SBL-1009", 409, "保存していた連携のトークンが、連携先では別の利用者のものだったため、失効させて消しました")
+  case LinkCheckFailed extends LibErrorCode("SBL-9701", 500, "保存した連携のトークンの持ち主を確かめられませんでした")
 }
 
 /**

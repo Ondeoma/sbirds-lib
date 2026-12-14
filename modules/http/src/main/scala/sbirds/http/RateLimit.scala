@@ -5,7 +5,6 @@ import cats.effect.*
 import cats.syntax.all.*
 import com.comcast.ip4s.{Cidr, IpAddress, Ipv6Address}
 import org.http4s.*
-import org.typelevel.ci.CIString
 import sbirds.shared.{AppError, ErrorCode, LibErrorCode}
 
 import scala.concurrent.duration.FiniteDuration
@@ -31,7 +30,7 @@ final class RateCounter(limit: Int, clock: IO[FiniteDuration] = IO.realTime) {
 
 /**
  * 回数の制限の設定（1分あたり. 0 なら制限しない）. ログインしなくても使える入口だけに掛ける.
- * auth はログイン（/auth/…・/oauth/authorize）、public は公開の入口（/oauth/token・/oauth/revoke・/api/public/…）.
+ * auth はログイン（/auth/…・/oauth/authorize）、public は公開の入口（/oauth/token・/oauth/revoke・/oauth/whoami・/api/public/…）.
  * どのパスをどちらで数えるかは RateLimit.standard で全サービス共通に決めている.
  * trustedProxies はリバースプロキシの IP か CIDR. そこから来た要求だけ X-Forwarded-For を信じる.
  * nodes は前段のロードバランサーが振り分けるノードの数. 数えるのは各ノードのメモリなので、そのままでは全体の上限がノードの数だけ増える.
@@ -124,7 +123,7 @@ object RateLimit {
   /**
    * 全サービス共通の数え方. ログインしなくても届く入口だけを数える:
    *  - auth（RATE_LIMIT_AUTH）: /auth/… と /oauth/authorize（/auth/user-events は数えない）.
-   *  - public（RATE_LIMIT_PUBLIC）: /oauth/token・/oauth/revoke（連携するサービスのサーバーが同じ IP から利用者の数だけ呼ぶので緩い枠）と /api/public/….
+   *  - public（RATE_LIMIT_PUBLIC）: /oauth/token・/oauth/revoke・/oauth/whoami（連携するサービスのサーバーが同じ IP から利用者の数だけ呼ぶので緩い枠）と /api/public/….
    *  - それ以外は数えない.
    * extra はサービスごとの違い（先に見る）: 追加で数えるパスは枠（b.auth・b.public・b.counter(…)）を、対象から外すパスは b.skip を返す.
    */
@@ -139,7 +138,7 @@ object RateLimit {
       // （本文の上限と署名の確かめで守る. 鍵の取り直しも OidcClient で間隔を空ける）
       case Path("auth" :: "user-events" :: Nil) => b.skip
       case Path("auth" :: _) | Path("oauth" :: "authorize" :: _) => b.auth
-      case Path("oauth" :: ("token" | "revoke") :: _) | Path("api" :: "public" :: _) => b.public
+      case Path("oauth" :: ("token" | "revoke" | "whoami") :: _) | Path("api" :: "public" :: _) => b.public
       case _ => b.skip
     }
     val own = extra(b) // 独自の枠を中で作るので、1回だけ呼ぶ

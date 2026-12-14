@@ -85,18 +85,22 @@ object Webhook {
       case Left(m) => IO.pure(Delivery(OutboxResult.Skip(m), None))
       case Right(req) =>
         NetGuard.check(req.uri, policy).flatMap {
-          case Left(r) => IO.pure(Delivery(OutboxResult.Skip(wording.rejected(r)), None))
+          case Left(r) => Webhook.logRejected(r).as(Delivery(OutboxResult.Skip(wording.rejected(r)), None))
           case Right(_) =>
             http.run(req).use(r =>
               if (maxBody <= 0) IO.pure(r.status.code -> "")
               else r.body.take(maxBody.toLong).through(fs2.text.utf8.decode).compile.string.map(r.status.code -> _)
-            ).timeout(timeout).attempt.map {
-              case Right((c, b)) if c >= 200 && c < 300 => Delivery(OutboxResult.Sent, Some(c), b)
-              case Right((410, _)) => Delivery(OutboxResult.Skip(wording.gone), Some(410))
-              case Right((c, _)) => Delivery(OutboxResult.Retry(s"HTTP $c"), Some(c))
-              case Left(r: NetGuard.Rejected) => Delivery(OutboxResult.Skip(wording.rejected(r)), None)
-              case Left(e) => Delivery(OutboxResult.Retry(wording.failed(e)), None)
+            ).timeout(timeout).attempt.flatMap {
+              case Right((c, b)) if c >= 200 && c < 300 => IO.pure(Delivery(OutboxResult.Sent, Some(c), b))
+              case Right((410, _)) => IO.pure(Delivery(OutboxResult.Skip(wording.gone), Some(410)))
+              case Right((c, _)) => IO.pure(Delivery(OutboxResult.Retry(s"HTTP $c"), Some(c)))
+              case Left(r: NetGuard.Rejected) =>
+                Webhook.logRejected(r).as(Delivery(OutboxResult.Skip(wording.rejected(r)), None))
+              case Left(e) => IO.pure(Delivery(OutboxResult.Retry(wording.failed(e)), None))
             }
         }
     }
+
+  /** 送り先を断った理由を、宛先のホストも付けてログに出す（送信の結果に残す文言には入れない）. */
+  def logRejected(r: NetGuard.Rejected): IO[Unit] = sbirds.observe.Log.warn(s"送り先を断りました: ${r.detail}")
 }

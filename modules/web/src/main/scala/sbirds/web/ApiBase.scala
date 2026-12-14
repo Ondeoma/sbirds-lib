@@ -8,8 +8,18 @@ import scala.concurrent.Future
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.scalajs.js
 
-/** API の呼び出しのエラー（status が 0 のときは応答の JSON が読めなかった）. */
-final case class ApiError(status: Int, message: String) extends Exception(message)
+/**
+ * API の呼び出しのエラー（status が 0 のときは応答の JSON が読めなかった）.
+ * code は応答の {"code": ...}（サービスの ErrorCode. 無ければ None）. パターンは `ApiError(status, message)` で受ける.
+ */
+final class ApiError(val status: Int, val message: String, val code: Option[String] = None) extends Exception(message) {
+  override def toString: String = s"ApiError($status, $message${code.fold("")(c => s", $c")})"
+}
+
+object ApiError {
+  def apply(status: Int, message: String, code: Option[String] = None): ApiError = new ApiError(status, message, code)
+  def unapply(e: ApiError): Some[(Int, String)] = Some((e.status, e.message))
+}
 
 /**
  * バックエンドの REST API の呼び出しの共通部分. 各サービスの `object Api extends ApiBase` に、サービスごとの API を足す.
@@ -24,6 +34,18 @@ trait ApiBase {
   /** 401 でもログイン画面へ移さない画面（ログイン画面自身など）. */
   protected def stayOnUnauthorized: Boolean = dom.window.location.pathname.startsWith("/login")
 
+  /** 再認証の URL（IdP で本人にもう一度ログインさせ、back に戻る. サーバーは prompt=login に max_age=0 を足す）. */
+  protected def reloginUrl(back: String): String = "/auth/login?prompt=login&returnTo=" + enc(back)
+
+  /** 今の画面の場所（パスとクエリ. ログインの後に戻る先）. */
+  protected def here: String = dom.window.location.pathname + dom.window.location.search
+
+  /**
+   * 401 以外のエラーの応答をどう返すか（既定はそのまま失敗にする）. コード（ApiError.code）で画面の動きを変えるときに上書きする
+   * （例: 再認証のコードなら確かめてから [[reloginUrl]] へ移す）.
+   */
+  protected def failed(e: ApiError): Future[Nothing] = Future.failed(e)
+
   def init(method: dom.HttpMethod, body: Option[String] = None): dom.RequestInit = Fetch.init(method, body)
 
   protected def request(method: dom.HttpMethod, url: String, body: Option[Json] = None): Future[Option[Json]] =
@@ -32,15 +54,13 @@ trait ApiBase {
   /** fetch の応答を、本文の JSON（204・空ならNone）か ApiError にする. */
   protected def handle(res: dom.Response): Future[Option[Json]] =
     if (res.status == 401) {
-      val back = dom.window.location.pathname + dom.window.location.search
-      if (!stayOnUnauthorized) dom.window.location.href = loginUrl(back)
+      if (!stayOnUnauthorized) dom.window.location.href = loginUrl(here)
       Future.failed(ApiError(401, "ログインしてください"))
     } else if (!res.ok) {
       res.text().toFuture.recover(_ => "").flatMap { t =>
-        val msg = parse(
-          t
-        ).toOption.flatMap(_.hcursor.get[String]("error").toOption).getOrElse(s"${res.status} ${res.statusText}")
-        Future.failed(ApiError(res.status, msg))
+        val c = parse(t).toOption.map(_.hcursor)
+        val msg = c.flatMap(_.get[String]("error").toOption).getOrElse(s"${res.status} ${res.statusText}")
+        failed(ApiError(res.status, msg, c.flatMap(_.get[String]("code").toOption)))
       }
     } else if (res.status == 204) Future.successful(None)
     else res.text().toFuture.map(t => if (t.isEmpty) None else Some(parse(t).fold(throw _, identity)))

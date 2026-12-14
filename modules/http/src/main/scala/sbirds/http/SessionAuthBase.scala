@@ -69,6 +69,9 @@ abstract class SessionAuthBase[P](protected val cookie: SessionCookie,
   def appNames(req: Request[IO]): IO[Map[String, String]] =
     if keyOf(req).isDefined then IO.pure(Map.empty) else cookie.appNames(req)(sessionClaims)
 
+  /** 要求の Cookie のセッションを消す（ログインし直したとき. 新しいセッションの Cookie で上書きする前に呼ぶ）. */
+  def drop(req: Request[IO]): IO[Unit] = cookie.drop(req)(deleteSession)
+
   /** セッションを消し、Cookie を消す指示を返す. */
   def revoke(req: Request[IO]): IO[ResponseCookie] = cookie.revoke(req)(deleteSession)
 }

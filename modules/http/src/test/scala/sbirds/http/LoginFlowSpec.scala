@@ -126,6 +126,7 @@ class LoginFlowSpec extends CatsEffectSuite {
   private final class Fixture(cookie: StateCookie = StateCookie("svc_login", secure = true),
                               configured: Boolean = true,
                               errorParam: Boolean = false,
+                              reauthOn: Boolean = false,
                               auth: IO[String] = IO.pure("sub-1")) {
     val states = Ref.unsafe[IO, Map[String, (String, String, String)]](Map.empty)
     val failures = Ref.unsafe[IO, List[Failure]](Nil)
@@ -139,6 +140,7 @@ class LoginFlowSpec extends CatsEffectSuite {
       })
       val cookie = Fixture.this.cookie
       override def idpErrorParam = errorParam
+      override def reauth = reauthOn
       def returnTo(req: Request[IO]) = HttpParts.param(req, "returnTo").filter(_.startsWith("/")).getOrElse("/")
       def saveState(state: String, verifier: String, nonce: String, returnTo: String) =
         states.update(_ + (state -> (verifier, nonce, returnTo)))
@@ -198,6 +200,23 @@ class LoginFlowSpec extends CatsEffectSuite {
       assertEquals((pa.get("login_hint"), pa.get("prompt")), (Some("u-2"), Some("select_account")))
       val pb = Uri.unsafeFromString(location(b)).query.params
       assertEquals((pb.get("login_hint"), pb.get("prompt")), (None, None))
+    }
+  }
+
+  test("login: reauth なら prompt=login のときだけ max_age=0 も渡す") {
+    def params(f: Fixture, u: Uri) = f.login(u).map(l => Uri.unsafeFromString(location(l)).query.params)
+    for {
+      a <- params(new Fixture(reauthOn = true), uri"/auth/login?prompt=login")
+      b <- params(new Fixture(reauthOn = true), uri"/auth/login?prompt=select_account")
+      c <- params(new Fixture, uri"/auth/login?prompt=login")
+    } yield {
+      assertEquals((a.get("prompt"), a.get("max_age")), (Some("login"), Some("0")))
+      assertEquals(b.get("max_age"), None)
+      assertEquals(c.get("max_age"), None)
+      assertEquals(
+        OidcLoginFlow.withMaxAge(List("prompt" -> "login", "max_age" -> "60")),
+        List("prompt" -> "login", "max_age" -> "60")
+      )
     }
   }
 

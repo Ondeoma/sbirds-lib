@@ -43,6 +43,8 @@ class SessionAuthBaseSpec extends CatsEffectSuite {
       n1 <- strict.appNames(req(Some("key_ok"), Some("sess")))
       n2 <- loose.appNames(req(cookie = Some("sess")))
       _ <- loose.revoke(req(cookie = Some("sess")))
+      _ <- loose.drop(req(cookie = Some("sess")))
+      _ <- loose.drop(req())
       del <- d.get
     } yield {
       assertEquals(
@@ -53,7 +55,7 @@ class SessionAuthBaseSpec extends CatsEffectSuite {
       assertEquals(loose.bearer(req(Some("other"))), None)
       assertEquals(n1, Map.empty)
       assert(n2.nonEmpty, n2)
-      assertEquals(del.size, 1)
+      assertEquals(del.size, 2) // revoke と drop（Cookie の無い drop は何もしない）
     }
   }
 }

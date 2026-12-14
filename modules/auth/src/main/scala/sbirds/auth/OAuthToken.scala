@@ -11,13 +11,15 @@ import scala.concurrent.duration.*
 
 /**
  * OAuth のトークンの入口の応答. expiresIn は秒、idToken は OIDC の ID トークン（あれば）.
- * scope は応答に無ければ空.
+ * scope は応答に無ければ空. sub は sbirds の OAuth の提供側（OAuthProvider）が足す拡張の項目で、トークンの持ち主の IdP の sub
+ * （古い版の提供側・ほかの OAuth の提供側は返さないので None）.
  */
 final case class TokenResponse(access: String,
                                refresh: Option[String],
                                scope: String,
                                expiresIn: Option[Long],
-                               idToken: Option[String] = None) {
+                               idToken: Option[String] = None,
+                               sub: Option[String] = None) {
 
   /** 期限（ミリ秒）. 応答に期限がなければ1時間. */
   def expiresAt(nowMillis: Long): Long = nowMillis + expiresIn.getOrElse(3600L) * 1000
@@ -69,7 +71,8 @@ object OAuthToken {
           c.get[String]("refresh_token").toOption,
           c.get[String]("scope").getOrElse(""),
           c.get[Long]("expires_in").toOption,
-          c.get[String]("id_token").toOption
+          c.get[String]("id_token").toOption,
+          c.get[String]("sub").toOption.filter(_.nonEmpty)
         )
       )
       .toRight {

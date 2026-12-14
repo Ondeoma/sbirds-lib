@@ -21,6 +21,12 @@ trait LinkSite {
   /** 連携先の LinkClient（設定されていなければ None）. */
   def link(provider: String): Option[LinkClient]
 
+  /**
+   * 利用者の IdP（sruru）の sub（利用者の表の sub 列. 開発用のログインなどで無ければ None）.
+   * 連携を始めるときに相手へ login_hint として渡し、トークンの持ち主が同じ人かを確かめる.
+   */
+  def subOf(uid: UUID): IO[Option[String]]
+
   /** 画面のセッションの利用者だけ f を呼ぶ（そうでなければサービスのエラーの応答）. */
   def withUser(req: Request[IO])(f: UUID => IO[Response[IO]]): IO[Response[IO]]
 
@@ -47,7 +53,8 @@ trait LinkSite {
 
 /**
  * 兄弟のサービスとの OAuth 連携（認可コード + PKCE）の入口. known は受ける連携先（設定されていなくてもパスは受け、notConfigured を返す）.
- * 結果は戻り先に integration={連携先}&result={connected・denied・error など} を付けて返す.
+ * 結果は戻り先に integration={連携先}&result={connected・denied・error・account_mismatch など} を付けて返す.
+ * account_mismatch は、相手で許可した利用者が連携を始めた利用者と違ったとき（トークンは失効させ、保存していない）.
  */
 final class LinkRoutes(site: LinkSite, known: String => Boolean) extends Http4sDsl[IO] {
 
@@ -60,7 +67,11 @@ final class LinkRoutes(site: LinkSite, known: String => Boolean) extends Http4sD
   /** 連携を始める（相手の許可の画面へ）. */
   private def getConnect(req: Request[IO], p: String): IO[Response[IO]] =
     site.withUser(req)(uid =>
-      withLink(p)(l => l.authorizeUrl(uid, LinkRoutes.callbackUrl(site.publicUrl, p), site.returnTo(req)).map(found))
+      withLink(p)(l =>
+        site.subOf(uid).flatMap(sub =>
+          l.authorizeUrl(uid, LinkRoutes.callbackUrl(site.publicUrl, p), site.returnTo(req), sub).map(found)
+        )
+      )
     )
 
   /** 許可の画面から戻ったとき: コードをトークンに替えて保存する. */
@@ -76,10 +87,13 @@ final class LinkRoutes(site: LinkSite, known: String => Boolean) extends Http4sD
             done(p, back, if (param("error").contains("access_denied")) "denied" else "error")
           case Some((_, verifier, back)) =>
             param("code").fold(done(p, back, "error"))(code =>
-              l.exchange(uid, code, verifier, LinkRoutes.callbackUrl(site.publicUrl, p)).flatMap {
-                case true => site.onConnected(uid, p) *> done(p, back, "connected")
-                case false => done(p, back, "error")
-              }
+              site.subOf(uid).flatMap(sub =>
+                l.exchange(uid, code, verifier, LinkRoutes.callbackUrl(site.publicUrl, p), sub).flatMap {
+                  case LinkClient.Exchanged.Connected => site.onConnected(uid, p) *> done(p, back, "connected")
+                  case LinkClient.Exchanged.AccountMismatch => done(p, back, LinkRoutes.AccountMismatch)
+                  case LinkClient.Exchanged.Failed => done(p, back, "error")
+                }
+              )
             )
         }
       }
@@ -103,6 +117,9 @@ final class LinkRoutes(site: LinkSite, known: String => Boolean) extends Http4sD
 }
 
 object LinkRoutes {
+
+  /** 相手で許可した利用者が、連携を始めた利用者と違ったときの result（画面の文言は sbirds.shared.LinkResult.accountMismatchMessage）. */
+  val AccountMismatch: String = sbirds.shared.LinkResult.AccountMismatch
 
   def callbackUrl(publicUrl: String, provider: String): String =
     s"${publicUrl.stripSuffix("/")}/api/integrations/$provider/callback"

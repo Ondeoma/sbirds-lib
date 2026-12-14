@@ -22,6 +22,14 @@ import java.util.UUID
  *    Settings.csrf を渡すと、Origin・Sec-Fetch-Site も確かめる）
  *  - `POST /oauth/token`: authorization_code（Host.refresh があれば refresh_token も）. クライアントの認証は Basic
  *  - `POST /oauth/revoke`: トークンの失効
+ *  - `POST /oauth/whoami`: トークンの持ち主の IdP の sub（クライアントの認証は Basic. フォームの token. トークンの中身は返さない.
+ *    連携元が、保存したトークンが連携を始めた利用者のものかを確かめる）
+ *
+ * 利用者の取り違えを防ぐ: 連携元は、連携を始めた利用者の IdP の sub を login_hint に付けてくる. 今このサービスに別の利用者
+ * （sub が違う）がログインしていれば、許可の画面もトークンも出さず、ログインし直す道を示す. 照合は、許可の画面を出すとき・
+ * 許可（POST）を受けたとき（hidden の値は CSRF の値に結び付けてあり、書き換えると通らない）・トークンを出すとき
+ * （認可コードに保存した値と、許可した利用者の sub）に行う. トークンの応答には拡張の項目 sub（持ち主の sub）を足す.
+ * 許可の画面には、どのアカウント（名前）として許可するのかを必ず出す.
  *
  * 決まっていること（サービスからは変えられない）:
  * 許可は Host.browserSession（Cookie のセッションだけを返すこと. API キーでは許可させない）、redirect_uri は完全一致、PKCE（S256）は必須、
@@ -41,6 +49,7 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
     case req @ POST -> Root / "oauth" / "authorize" => postOauthAuthorize(req)
     case req @ POST -> Root / "oauth" / "token" => postOauthToken(req)
     case req @ POST -> Root / "oauth" / "revoke" => postOauthRevoke(req)
+    case req @ POST -> Root / "oauth" / "whoami" => postOauthWhoami(req)
   }
 
   // https では `__Host-` を付け、同じ登録ドメインの別のサブドメインから値を植えられないようにする（Path=/・Secure が要る）
@@ -63,28 +72,35 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
             )
             IO.pure(r.putHeaders("Cache-Control" -> "no-store"))
           case Some(s) =>
-            val csrf = Crypto.randomToken(24)
-            val hidden = HiddenParams.flatMap(k =>
-              param(k).map(v => s"""<input type="hidden" name="$k" value="${escape(v)}">""")
-            ).mkString
-            host.consent(req, v.client, s, v.scopes).flatMap(c =>
-              host.page(
-                c.title,
-                s"""${c.html}
-                   |<form method="post" action="/oauth/authorize">$hidden<input type="hidden" name="csrf" value="$csrf">
-                   |<div class="actions"><button type="submit" name="decision" value="deny">拒否する</button>
-                   |<button type="submit" name="decision" value="allow" class="primary">許可する</button></div></form>""".stripMargin,
-                Status.Ok
-              )
-            ).map(_.addCookie(ResponseCookie(
-              CsrfCookie,
-              csrf,
-              path = Some(CsrfPath),
-              httpOnly = true,
-              secure = st.cookieSecure,
-              sameSite = Some(SameSite.Strict),
-              maxAge = Some(600)
-            )))
+            val hint = loginHint(param)
+            host.account(host.userId(s)).flatMap {
+              case acc if !hintMatches(hint, acc) => mismatchPage(req, hint, acc)
+              case acc =>
+                // CSRF の値に login_hint のハッシュを付ける（hidden の login_hint を書き換える・消すと合わなくなる）
+                val csrf = s"${Crypto.randomToken(24)}.${hintTag(hint)}"
+                val hidden = HiddenParams.flatMap(k =>
+                  param(k).map(v => s"""<input type="hidden" name="$k" value="${escape(v)}">""")
+                ).mkString
+                host.consent(req, v.client, s, v.scopes).flatMap(c =>
+                  host.page(
+                    c.title,
+                    s"""${c.html}
+                       |${accountLine(acc)}
+                       |<form method="post" action="/oauth/authorize">$hidden<input type="hidden" name="csrf" value="$csrf">
+                       |<div class="actions"><button type="submit" name="decision" value="deny">拒否する</button>
+                       |<button type="submit" name="decision" value="allow" class="primary">許可する</button></div></form>""".stripMargin,
+                    Status.Ok
+                  )
+                ).map(_.addCookie(ResponseCookie(
+                  CsrfCookie,
+                  csrf,
+                  path = Some(CsrfPath),
+                  httpOnly = true,
+                  secure = st.cookieSecure,
+                  sameSite = Some(SameSite.Strict),
+                  maxAge = Some(600)
+                )))
+            }
         }
     }
   }
@@ -99,20 +115,27 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
           case Left(r) => r
           case Right(v) =>
             val c = v.client
+            val hint = loginHint(p)
+            // hidden の login_hint は CSRF の値に結び付けてある（書き換える・消すと通らない）
             val csrfOk = req.cookies.find(_.name == CsrfCookie).exists(ck =>
-              p("csrf").exists(x => Crypto.constantTimeEquals(ck.content, x))
+              p("csrf").exists(x => Crypto.constantTimeEquals(ck.content, x) && x.endsWith("." + hintTag(hint)))
             ) && st.csrf.forall(Csrf.fromOwnScreen(req, _))
             host.decisionSession(req).flatMap {
               case Left(msg) => errorPage(msg)
               case Right(_) if !csrfOk => errorPage(st.csrfExpired)
               case Right(s) if p("decision").contains("allow") =>
-                val code = Crypto.randomToken(32)
-                host.codes.createCode(
-                  Crypto.sha256(code),
-                  OAuthCode(c.id, c.redirectUri, host.userId(s), v.challenge, host.codeScope(c, v.scopes)),
-                  Instant.now().plusSeconds(st.codeTtlSeconds)
-                ) *> host.authorized(req, s, c, v.scopes) *>
-                  back(c.redirectUri, "code" -> Some(code), "state" -> v.state)
+                // 画面を出した後に別のアカウントでログインし直されたときも、許可の時点の利用者で照らす
+                host.account(host.userId(s)).flatMap {
+                  case acc if !hintMatches(hint, acc) => mismatchPage(req, hint, acc)
+                  case _ =>
+                    val code = Crypto.randomToken(32)
+                    host.codes.createCode(
+                      Crypto.sha256(code),
+                      OAuthCode(c.id, c.redirectUri, host.userId(s), v.challenge, host.codeScope(c, v.scopes), hint),
+                      Instant.now().plusSeconds(st.codeTtlSeconds)
+                    ) *> host.authorized(req, s, c, v.scopes) *>
+                      back(c.redirectUri, "code" -> Some(code), "state" -> v.state)
+                }
               case Right(_) => back(c.redirectUri, "error" -> Some("access_denied"), "state" -> v.state)
             }.map(_.removeCookie(ResponseCookie(CsrfCookie, "", path = Some(CsrfPath), secure = st.cookieSecure)))
         }
@@ -141,7 +164,12 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
       case (Some(code), Some(uri), Some(verifier)) if validVerifier(verifier) =>
         host.codes.consumeCode(Crypto.sha256(code)).flatMap {
           case Some(oc) if oc.clientId == c.id && oc.redirectUri == uri && pkceMatches(oc.codeChallenge, verifier) =>
-            host.issue(req, c, oc).flatMap(tokenResponse)
+            host.account(oc.userId).map(_.flatMap(_.sub)).flatMap { sub =>
+              // 認可コードに保存した login_hint（許可した時点の値）と、許可した利用者の sub を照らす
+              if oc.loginHint.exists(h => !sub.contains(h)) then
+                failure(Status.BadRequest, "invalid_grant", AccountMismatchDescription)
+              else host.issue(req, c, oc).flatMap(t => tokenResponse(t.copy(sub = t.sub.orElse(sub))))
+            }
           case _ => failure(Status.BadRequest, "invalid_grant", "認可コードが無効です（期限切れ・使用済み・不一致）")
         }
       case _ =>
@@ -164,7 +192,56 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
         )
     }
 
+  /** トークンの持ち主の sub: {"active":true,"sub":…}（sub の無い利用者は sub を省く）. 知らない・失効した・別のクライアントのトークンは {"active":false}. */
+  private def postOauthWhoami(req: Request[IO]): IO[Response[IO]] =
+    basicClient(req).flatMap {
+      case None => invalidClient
+      case Some(c) => form(req)(f =>
+          f.get("token") match {
+            case None => failure(Status.BadRequest, "invalid_request", "token を指定してください")
+            case Some(t) =>
+              host.tokenOwner(req, c, t).flatMap(_.flatTraverse(host.account)).flatMap { acc =>
+                Ok(Json.fromFields(
+                  ("active" -> acc.isDefined.asJson) :: acc.flatMap(_.sub).map("sub" -> _.asJson).toList
+                )).map(_.putHeaders("Cache-Control" -> "no-store", "Pragma" -> "no-cache"))
+              }
+          }
+        )
+    }
+
   private def enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+
+  /** 連携元が求めた利用者（IdP の sub. 長すぎるものは無いものとする）. */
+  private def loginHint(p: String => Option[String]): Option[String] = p("login_hint").filter(_.length <= 256)
+
+  /** CSRF の値の後ろに付ける login_hint のハッシュ. */
+  private def hintTag(hint: Option[String]): String = Crypto.hex(Crypto.sha256(hint.getOrElse(""))).take(32)
+
+  /** 許可の画面に出す「誰として許可するか」. */
+  private def accountLine(acc: Option[Account]): String =
+    s"""<p class="account">このサービスには <b>${escape(accountName(acc))}</b> としてログインしています。許可すると、<b>${escape(
+        accountName(acc)
+      )}</b> のアカウントで連携します。</p>"""
+
+  /** 連携を始めた利用者と、今ログインしている利用者が違うときの画面（許可のフォームは出さない）. */
+  private def mismatchPage(req: Request[IO], hint: Option[String], acc: Option[Account]): IO[Response[IO]] = {
+    // sruru に login_hint と prompt=select_account を渡してログインし直し、この画面に戻る
+    val relogin = s"${st.loginPath}?returnTo=${enc(req.uri.renderString)}" +
+      hint.fold("")(h => s"&login_hint=${enc(h)}") + "&prompt=select_account"
+    val name = escape(accountName(acc))
+    host.page(
+      "別のアカウントでログインしています",
+      s"""<h1>別のアカウントでログインしています</h1>
+         |<p>このサービスには別のアカウント（<b>$name</b>）でログインしています。連携を始めたアカウントでログインし直してください。</p>
+         |<p class="muted">連携を始めた人とは別の人のデータが連携されてしまうため、このままでは許可できません。</p>
+         |<ul class="muted"><li>下のボタンで、連携を始めたアカウントを選んでログインし直すと、この画面に戻ります。</li>
+         |<li>うまくいかないときは、このサービスからログアウトしてから、連携元の画面でもう一度連携を始めてください。</li></ul>
+         |<div class="actions"><a class="button primary" href="${escape(
+          relogin
+        )}">アカウントを選んでログインし直す</a></div>""".stripMargin,
+      Status.Forbidden
+    ).map(_.putHeaders("Cache-Control" -> "no-store"))
+  }
 
   /** redirect_uri に結果を付けて戻す. */
   private def back(uri: String, params: (String, Option[String])*): IO[Response[IO]] = {
@@ -243,18 +320,26 @@ final class OAuthProvider[S](host: OAuthProvider.Host[S]) extends Http4sDsl[IO] 
         Some("token_type" -> "Bearer".asJson),
         t.expiresIn.map("expires_in" -> _.asJson),
         t.refreshToken.map("refresh_token" -> _.asJson),
-        Some("scope" -> t.scope.asJson)
+        Some("scope" -> t.scope.asJson),
+        t.sub.map("sub" -> _.asJson)
       ).flatten
     )).map(_.putHeaders("Cache-Control" -> "no-store", "Pragma" -> "no-cache"))
 }
 
 object OAuthProvider {
 
-  /** トークンの応答（access_token・token_type=Bearer・expires_in・refresh_token・scope）. */
+  /**
+   * トークンの応答（access_token・token_type=Bearer・expires_in・refresh_token・scope・sub）.
+   * sub は拡張の項目（持ち主の IdP の sub）. 認可コードからの発行では、省けば Host.account の値を入れる.
+   */
   final case class Token(accessToken: String,
                          scope: String,
                          expiresIn: Option[Long] = None,
-                         refreshToken: Option[String] = None)
+                         refreshToken: Option[String] = None,
+                         sub: Option[String] = None)
+
+  /** 利用者の表示名と IdP（sruru）の sub（sub はどのアプリにも同じ値. 無い利用者は None）. */
+  final case class Account(name: String, sub: Option[String])
 
   /** トークンのエンドポイントのエラー（{"error":…, "error_description":…}）. */
   final case class Failure(status: Status, error: String, description: String)
@@ -308,6 +393,15 @@ object OAuthProvider {
 
     def userId(s: S): UUID
 
+    /**
+     * 利用者の表示名と IdP の sub（許可の画面に「誰として許可するか」を出し、連携元の login_hint と照らす.
+     * 利用者の表が app_user（id・sub・name）なら `codes.account(uid)`〈OAuthCodeStore.account〉でよい）.
+     */
+    def account(uid: UUID): IO[Option[Account]]
+
+    /** そのクライアントに発行した、有効なトークンの持ち主（/oauth/whoami. 知らない・失効した・別のクライアントのものは None）. */
+    def tokenOwner(req: Request[IO], c: OAuthClient, token: String): IO[Option[UUID]]
+
     /** 求められたスコープを確かめる（None なら invalid_scope）. 既定は「空白区切り. 省くと read. クライアントに許したものだけ」. */
     def scopes(c: OAuthClient, requested: Option[String]): Option[List[String]] =
       requestedScopes(c.scopes, requested)
@@ -344,12 +438,31 @@ object OAuthProvider {
   /** invalid_scope で戻すときの error_description. */
   val InvalidScopeDescription: String = "このクライアントに許していないスコープです"
 
+  /** 連携を始めた利用者（login_hint）と許可した利用者が違うときの error_description. */
+  val AccountMismatchDescription: String = "連携を始めた利用者と、許可した利用者が違います"
+
+  /** login_hint が無いか、今の利用者の sub と同じか（sub の無い利用者は、login_hint があれば違うものとする）. */
+  def hintMatches(hint: Option[String], acc: Option[Account]): Boolean =
+    hint.forall(h => acc.flatMap(_.sub).exists(s => Crypto.constantTimeEquals(s, h)))
+
+  /** 画面に出す利用者の名前. */
+  def accountName(acc: Option[Account]): String = acc.map(_.name).filter(_.trim.nonEmpty).getOrElse("（名前のない利用者）")
+
   /** grant_type が無い・空のときの error_description. */
   val GrantTypeMissing: String = "grant_type を指定してください"
 
   /** 許可の画面の hidden に引き継ぐパラメータ. */
   val HiddenParams: List[String] =
-    List("client_id", "redirect_uri", "state", "code_challenge", "code_challenge_method", "response_type", "scope")
+    List(
+      "client_id",
+      "redirect_uri",
+      "state",
+      "code_challenge",
+      "code_challenge_method",
+      "response_type",
+      "scope",
+      "login_hint"
+    )
 
   /** 求められたスコープ（空白区切り. 無ければ default）. allowed に無いものが含まれていれば None. */
   def requestedScopes(allowed: List[String],
@@ -397,6 +510,8 @@ object OAuthProvider {
          |h1{font-size:1.15rem;margin:0 0 .8rem}p{line-height:1.7;margin:.4rem 0}.muted{color:#64748b;font-size:.85rem}.logo{color:$accent;font-weight:800}
          |.actions{display:flex;gap:.6rem;justify-content:flex-end;margin-top:1.2rem}button{font:inherit;border-radius:8px;padding:.5rem 1.1rem;cursor:pointer;
          |border:1px solid #cbd5e1;background:transparent;color:inherit}button.primary{background:$accent;border-color:$accent;color:#fff}
+         |a.button{display:inline-block;text-decoration:none;border-radius:8px;padding:.5rem 1.1rem;border:1px solid #cbd5e1;color:inherit}
+         |a.button.primary{background:$accent;border-color:$accent;color:#fff}.account{margin-top:.8rem}
          |ul{padding-left:1.2rem;margin:.4rem 0}$extraCss</style></head><body><div class="card"><div class="logo">$service</div>$body</div></body></html>""".stripMargin
     htmlResponse(html, status)
   }

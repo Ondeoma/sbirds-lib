@@ -5,6 +5,7 @@ import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
+import sbirds.db.AccountSql
 
 import java.time.Instant
 import java.util.UUID
@@ -31,6 +32,12 @@ class IntegrationTokenStore(xa: Transactor[IO]) {
           returning user_id, code_verifier, return_to""".query[(UUID, String, String)].option
   )
 
+  /**
+   * 利用者の IdP（sruru）の sub（LinkSite.subOf・LinkAccountCheck に渡す. 利用者の表は同じ DB の app_user.
+   * 表の形が違うサービスは sql を渡す）.
+   */
+  def subOf(uid: UUID, sql: AccountSql = AccountSql()): IO[Option[String]] = tx(sql.subOf(uid))
+
   def saveToken(userId: UUID, provider: String, tokenEnc: String): IO[Unit] = tx(
     sql"""insert into integration_token (user_id, provider, token_enc) values ($userId, $provider, $tokenEnc)
           on conflict (user_id, provider) do update set token_enc = excluded.token_enc, created_at = now()""".update.run.void
@@ -42,4 +49,16 @@ class IntegrationTokenStore(xa: Transactor[IO]) {
 
   def deleteToken(userId: UUID, provider: String): IO[Unit] =
     tx(sql"delete from integration_token where user_id = $userId and provider = $provider".update.run.void)
+
+  /** その連携先の、保存しているトークン（利用者, 暗号化した値）の一覧（持ち主の確認で使う）. */
+  def tokens(provider: String): IO[List[(UUID, String)]] = tx(
+    sql"select user_id, token_enc from integration_token where provider = $provider order by user_id"
+      .query[(UUID, String)].to[List]
+  )
+
+  /** 値が tokenEnc のままなら消す（確かめている間に連携し直したトークンは消さない）. */
+  def deleteTokenIf(userId: UUID, provider: String, tokenEnc: String): IO[Unit] = tx(
+    sql"delete from integration_token where user_id = $userId and provider = $provider and token_enc = $tokenEnc"
+      .update.run.void
+  )
 }

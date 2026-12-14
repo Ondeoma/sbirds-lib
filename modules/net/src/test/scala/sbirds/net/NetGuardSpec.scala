@@ -99,6 +99,15 @@ class NetGuardSpec extends CatsEffectSuite {
     assert(ok("127.0.0.1", Allow.All))
   }
 
+  test("断った文言には宛先のホスト・IP を入れない（ログ用の detail にだけ入れる）") {
+    List(Rejected.Internal("10.0.0.5"), Rejected.Unresolvable("db.internal")).foreach { r =>
+      assert(!r.message.contains("10.0.0.5") && !r.message.contains("db.internal"), r.message)
+      assert(!r.getMessage.contains("10.0.0.5") && !r.getMessage.contains("db.internal"), r.getMessage)
+    }
+    assertEquals(Rejected.Internal("10.0.0.5").detail, "内部のアドレスにはつなげません: 10.0.0.5")
+    assertEquals(Rejected.BadScheme.detail, Rejected.BadScheme.message)
+  }
+
   test("pick: 内部のアドレスが1つでも混ざっていれば断る") {
     val pub = InetAddress.getByName("93.184.216.34")
     val priv = InetAddress.getByName("10.0.0.5")

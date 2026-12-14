@@ -20,6 +20,57 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.30（再認証・監査ログ・テストの土台を lib にまとめる）
+
+足した API（今の API の形は変えていない）。
+
+- `OidcLoginFlow.Host.reauth`: 真なら、画面が `prompt=login` で求めたときに IdP に `max_age=0` も付ける（本人にもう一度認証させ、auth_time を新しくする）。`OidcLoginFlow.withMaxAge` はその足し方。
+- `SessionCookie.drop`・`SessionAuthBase.drop`: 要求の Cookie のセッションを消す（ログインし直したとき. 新しいセッションの Cookie で上書きする前に呼ぶ）。
+- `sbirds.web.ApiError` に `code`（応答の `{"code": ...}`. 無ければ None）。`ApiError(status, message)` の形のパターンはそのまま使える（case class ではなくなった. 等しさは比べない）。
+  `ApiBase.failed`（401 以外のエラーの応答をどう返すか. コードで画面の動きを変えるときに上書きする）・`reloginUrl`（再認証の URL）・`here`（今の画面の場所）。
+- `sbirds.db.AuditLog`（監査ログの表の SQL. 表・利用者の表・対象の列〈vault_id・project_id など〉を渡す. `insert`・`list`・`purge`. 読んだ 1 件は `AuditLog.Entry`）と
+  `sbirds.db.AuditLogStore[A]`（各サービスの ActivityStore. `audit`・`auditLog`・`purgeAudit`. 画面に返す形への変換 `dto` だけをサービスで書く）。db は doobie-postgres-circe に依存する。
+- `NetGuard.Rejected.detail`（ログに出す詳しい理由. 宛先のホストも入れる）・`Webhook.logRejected`（断った宛先をログに出す）。
+- 新しいモジュール `testkit`（`sbirds.testkit.DbSuite`: TEST_DATABASE_URL を読んでマイグレーションした DB をスイートで 1 つ使う土台. `withDb`・`dbCfg`・`xaFixture`.
+  マイグレーションの仕方は `migrate`、トレースは `telemetry` を上書きする）。各サービスは Test のスコープだけで使う（`lazy val libTestkit = ProjectRef(sbirdsLib, "testkit")`・`.dependsOn(libTestkit % Test)`）。
+- `templates/sw.js`: 画面（index.html）を取り直したときに、それが読む /assets だけを残し、前の版の /assets をキャッシュから消す（`tools/sbirds sync-scripts` で配る）。
+
+サービス間の連携の利用者の取り違えを防ぐ（同じブラウザで、連携する側に A、連携される側に B でログインしていると、
+B のトークンが A の連携として保存されていた）。sruru の sub はどのアプリにも同じ値なので、それで同じ人かを照らす。
+**API の形が変わる（参照を上げるサービスは実装が要る）**。
+
+- 連携される側（`sbirds.oauth`）:
+  - `OAuthProvider.Host` に `account(uid): IO[Option[OAuthProvider.Account]]`（表示名と IdP の sub）と
+    `tokenOwner(req, c, token): IO[Option[UUID]]`（そのクライアントに発行した有効なトークンの持ち主）を足した（どちらも既定なし）。
+    利用者の表が app_user（id・sub・name）なら `account = oauth.account(uid)`（`OAuthCodeStore.account`. 形が違えば `AccountSql(...)` を渡す）、
+    api_key の形なら `tokenOwner = oauth.keyOwner(Crypto.sha256(token), c.id)`（`OAuthKeyStore.keyOwner`）。
+  - `login_hint`（連携を始めた利用者の sub）が来て、今ログインしている利用者の sub と違えば、許可の画面もトークンも出さず
+    「別のアカウント（名前）でログインしています」の画面（403）を出す。ログインし直す道は `{loginPath}?returnTo=…&login_hint=…&prompt=select_account`。
+    照合は、画面を出すとき・許可（POST）のとき（hidden の login_hint は CSRF の値に結び付けてある）・トークンを出すとき
+    （認可コードに保存した `OAuthCode.loginHint` と、許可した利用者の sub. 違えば invalid_grant・`AccountMismatchDescription`）。
+  - 許可の画面に「<名前> としてログインしています。許可すると、<名前> のアカウントで連携します」を必ず出す。
+  - トークンの応答に拡張の項目 `sub`（持ち主の sub. `OAuthProvider.Token.sub`. 省けば `account` の値）を足した。
+  - `POST /oauth/whoami`（クライアントの認証は Basic・フォームの `token`）: `{"active":true,"sub":…}` か `{"active":false}`。トークンの中身は返さない。
+    RateLimit.standard では public の枠で数える。
+  - `OAuthCode` に `loginHint`、`OAuthCodeStore` は `oauth_code.login_hint` を読み書きする。**各サービスに
+    `alter table oauth_code add column if not exists login_hint text` の移し替えが要る**（null を許すので、古い版と同時に動いても壊れない）。
+- 連携する側（`sbirds.links`）:
+  - `LinkSite.subOf(uid): IO[Option[String]]`（利用者の IdP の sub. 既定なし）。`LinkRoutes` は、連携を始めるときに `login_hint` として渡し、
+    トークンを受け取ったときに応答の `sub` と照らす。違えば相手のトークンを失効させて保存せず、`result=account_mismatch` で戻す
+    （`LinkRoutes.AccountMismatch`。画面の文言は `sbirds.shared.LinkResult.accountMismatchMessage(相手の名前)`. 画面〈Scala.js〉からも使える）。相手が古い版で `sub` を返さなければ確かめずに保存する。
+  - `LinkClient.authorizeUrl` に `loginHint`、`LinkClient.exchange` に `expectedSub` を足し、`exchange` の戻り値を `LinkClient.Exchanged`
+    （`Connected`・`Failed`・`AccountMismatch`）にした（Boolean ではなくなった）。`LinkClient.revoke`・`owner`（`/oauth/whoami` への問い合わせ）・`verifyStored`。
+  - `LinkAccountCheck.run(links, subOf)`: 保存済みのトークンを 1 件ずつ相手に問い合わせ、連携を始めた利用者と違うものを失効させて消す（起動の 2 分後と、以後 24 時間ごと）。
+    消したら `SBL-1009` をログに出す。相手が古い版で入口が無い・届かないときは何も消さない。各サービスは Main で `.background` などで動かす。
+  - `IntegrationTokenStore.tokens(provider)`・`deleteTokenIf(uid, provider, tokenEnc)`。
+- `TokenResponse.sub`（トークンの応答の `sub`）、`sbirds.db.AccountSql`（利用者の表から表示名と sub を読む SQL）、
+  `LibErrorCode.LinkAccountMismatch`（SBL-1008）・`LinkStoredMismatch`（SBL-1009）・`LinkCheckFailed`（SBL-9701）。
+
+既定の挙動が変わるもの。
+
+- `NetGuard.Rejected.Internal`・`Unresolvable` の文言（message）に宛先のホスト・IP を入れない（「内部のアドレスにはつなげません」「ホストを名前解決できません」）。
+  `Webhook.post`・`postReading`・`StuiClient.postHook` が断ったときは、宛先をログにだけ出す（送信の結果に残る文言には入れない）。
+
 ### v0.5.29（各サービスの重複を lib にまとめる）
 
 足した API（今の API の形は変えていない）。
@@ -205,7 +256,7 @@ API の形が変わる（呼ぶ所を直す必要がある）。
 | `sharedJVM` / `sharedJS` | `sbirds.shared` | 日時（Timestamp）、エラーの応答（ErrorDto）、エラーコード（ErrorCode・AppError・LibErrorCode）、戻り先のパスの確認（SafePath）、WebRTC の ICE サーバー（`IceServer`） |
 | `observe` | `sbirds.observe` | OpenTelemetry（ログ・メトリクス・トレース）、コード付きのログ（`Log.report`） |
 | `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`）、IdP からの利用者の変更の受け口（`UserEventRoutes`）と 1 日 1 回の照らし合わせ（`UserReconciler`） |
-| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`） |
+| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`）、監査ログ（`AuditLog`・`AuditLogStore`） |
 | `net` | `sbirds.net` | SSRF 対策: アドレスの判定表（`NetAddress`）、宛先の確認と、確かめた IP にそのままつなぐクライアント・ソケット（`NetGuard`） |
 | `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す。`status` で使えなくなった人の照らし合わせ）、利用者の変更の知らせの確かめ（`UserEvents`）とサービスの処理（`UserEventHandler`）、トークンの入口への POST（`OAuthToken`） |
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |
@@ -215,6 +266,7 @@ API の形が変わる（呼ぶ所を直す必要がある）。
 | `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、連携の入口 `LinkRoutes`、リンク先の名前 `LinkTitles`、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`）、自分で持ったトークンでの呼び出し `RemoteJson` |
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
 | `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ（`DevIdp`）と、テスト用の偽の IdP（`FakeIdp`） |
+| `testkit` | `sbirds.testkit` | テスト用の部品（Test のスコープだけで使う）: DB を使うテストの土台（`DbSuite`） |
 | `web`（Scala.js） | `sbirds.web` | PWA・観測（RUM）・モーダル・ルートの補助・アプリの表示名（`AppNames`）、sruru で使用中のアカウントに合わせる・切り替える（`Sso`）、この端末の設定と画面の色（`LocalPrefs`・`ThemeSwitch`）、日時の表示（`Dates`）、`.st` の部品（`sbirds.web.parts`: `Modal`・`PushToggle`・`AccountSwitcher`（ユーザーのメニューに置くアカウントの切り替え）・`Combo`・`DialogHost`・`ToastHost`・`UserPicker` など） |
 
 ## 共通の部品の使い方
@@ -588,11 +640,12 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 
 `build.sbt` に `lazy val libOauth = ProjectRef(sbirdsLib, "oauth")` を足し、`api`（ストアを `db` に置くなら `db` も）の `dependsOn` に加えます。
 
-`OAuthProvider` は `/oauth/authorize`（GET・POST）・`/oauth/token`・`/oauth/revoke` を持ちます。次のことは lib が決めていて、サービスからは変えられません:
+`OAuthProvider` は `/oauth/authorize`（GET・POST）・`/oauth/token`・`/oauth/revoke`・`/oauth/whoami` を持ちます。次のことは lib が決めていて、サービスからは変えられません:
 許可は画面のログイン（Cookie のセッション）だけ、redirect_uri は完全一致、PKCE（S256）は必須、コードは 1 回限り、クライアントの秘密は定数時間で比べる、
 フォームとして読めない本文は 500 にせずエラーの画面（トークン・失効では `invalid_request`）、
 トークン・失効のフォームの空の値は「無い」として扱う（`grant_type` が空なら `invalid_request`）、ログインへの 302・redirect_uri への 302・失効の応答は `no-store`、
-invalid_scope の `error_description`（`OAuthProvider.InvalidScopeDescription`）と grant_type が無いときの文言（`OAuthProvider.GrantTypeMissing`）。
+invalid_scope の `error_description`（`OAuthProvider.InvalidScopeDescription`）と grant_type が無いときの文言（`OAuthProvider.GrantTypeMissing`）、
+`login_hint`（連携元の利用者の sub）と今の利用者の sub が違えば許可させない・許可の画面にどのアカウントとして許可するかを出す・トークンの応答に `sub` を足す。
 サービスごとの違いは `OAuthProvider.Host[S]`（S は画面のセッションの型）と `OAuthProvider.Settings` で差し込みます。
 
 ```scala
@@ -617,6 +670,8 @@ final class OAuthRoutes(oauth: OAuthKeyStore, activity: ActivityStore, sessions:
     def client(id: String) = IO.pure(cfg.oauthClients.find(_.id == id))
     def browserSession(req: Request[IO]) = sessions.fromRequest(req).map(_.filter(_.isSession))   // API キーの Bearer は None にする
     def userId(s: AuthSession) = s.user.id
+    def account(uid: UUID) = oauth.account(uid)                         // 表示名と IdP の sub（app_user の形でなければ AccountSql を渡す）
+    def tokenOwner(req: Request[IO], c: OAuthClient, token: String) = oauth.keyOwner(Crypto.sha256(token), c.id)
     def consent(req: Request[IO], c: OAuthClient, s: AuthSession, scopes: List[String]) =        // フォームの手前までの本文
       IO.pure(OAuthProvider.Consent(s"${c.name} との連携", s"<h1>…</h1><ul class=\"muted\">…</ul>"))
     override def authorized(req: Request[IO], s: AuthSession, c: OAuthClient, scopes: List[String]) =

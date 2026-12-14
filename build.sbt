@@ -152,7 +152,8 @@ lazy val storage = (project in file("modules/storage"))
 // 兄弟のサービスとの OAuth 連携（トークンの保存・認可コードとの交換・失効・連携の入口・リンク先の名前）と、stui（チャット）への投稿
 lazy val links = (project in file("modules/links"))
   .settings(name := "sbirds-links")
-  .dependsOn(auth, db, net, http)
+  // テストでは、連携される側（oauth の OAuthProvider）と組み合わせて、利用者の取り違えを確かめる
+  .dependsOn(auth, db, net, http, oauth % Test)
   .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(
@@ -163,7 +164,7 @@ lazy val links = (project in file("modules/links"))
     )
   )
 
-// DB の共通部分（接続のプール・マイグレーション・定期的な処理・リース・SQL の部品）
+// DB の共通部分（接続のプール・マイグレーション・定期的な処理・リース・SQL の部品・監査ログ）
 lazy val db = (project in file("modules/db"))
   .settings(name := "sbirds-db")
   .dependsOn(shared.jvm, observe)
@@ -173,6 +174,7 @@ lazy val db = (project in file("modules/db"))
       "org.tpolecat" %% "doobie-core" % doobieV,
       "org.tpolecat" %% "doobie-hikari" % doobieV,
       "org.tpolecat" %% "doobie-postgres" % doobieV,
+      "org.tpolecat" %% "doobie-postgres-circe" % doobieV,
       "org.postgresql" % "postgresql" % "42.7.14",
       "org.flywaydb" % "flyway-core" % flywayV,
       "org.flywaydb" % "flyway-database-postgresql" % flywayV % Runtime
@@ -235,8 +237,19 @@ lazy val devidp = (project in file("modules/devidp"))
     )
   )
 
+// テスト用の部品（DB を使うテストの土台など）. 各サービスは Test のスコープだけで使う（`.dependsOn(libTestkit % Test)`）
+lazy val testkit = (project in file("modules/testkit"))
+  .settings(name := "sbirds-testkit")
+  .dependsOn(db)
+  .settings(
+    libraryDependencies ++= Seq(
+      "org.scalameta" %% "munit" % munitV,
+      "org.typelevel" %% "munit-cats-effect" % "2.2.1"
+    )
+  )
+
 lazy val root = (project in file("."))
-  .aggregate(shared.jvm, shared.js, observe, auth, http, push, web, mail, storage, links, devidp, db, net, oauth, mcp)
+  .aggregate(shared.jvm, shared.js, observe, auth, http, push, web, mail, storage, links, devidp, db, net, oauth, mcp, testkit)
   .settings(name := "sbirds-lib", publish / skip := true)
 
 // JDK 25 以上でビルドする（本番も JDK 25 で動かす）

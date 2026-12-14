@@ -43,6 +43,12 @@ final class SessionCookie(val name: String, secure: Boolean, ttl: FiniteDuration
     hash(req).traverse_(delete).as(expired)
 
   /**
+   * 要求の Cookie のセッションを消す（ログインし直したとき. 前のセッションを残さず、Cookie は新しく発行したもので上書きする）.
+   * delete はハッシュのセッションを消す.
+   */
+  def drop(req: Request[IO])(delete: Array[Byte] => IO[Unit]): IO[Unit] = hash(req).traverse_(delete)
+
+  /**
    * sbirds のアプリの表示名（ログインしたときに LoginResult.sessionClaims をセッションに持っておく. API キーや開発用のログインでは空）.
    * stored はハッシュのセッションに持った値を返す.
    */

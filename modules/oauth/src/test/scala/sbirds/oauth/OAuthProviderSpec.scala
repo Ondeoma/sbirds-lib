@@ -153,6 +153,7 @@ class OAuthProviderSpec extends CatsEffectSuite {
   private final class Fixture(refreshing: Boolean = false, csrf: Option[sbirds.http.Csrf.Policy] = None) {
     val client = OAuthClient("skea", secret, "https://skea.example/cb", "skea<b>", List("read", "write"))
     val user = UUID.randomUUID()
+    val other = UUID.randomUUID()
     val codes = Ref.unsafe[IO, Map[String, (OAuthCode, Instant, Boolean)]](Map.empty)
     val issued = Ref.unsafe[IO, List[(String, String)]](Nil)
     val revoked = Ref.unsafe[IO, List[String]](Nil)
@@ -161,9 +162,21 @@ class OAuthProviderSpec extends CatsEffectSuite {
       val settings = OAuthProvider.Settings("svc", cookieSecure = true, csrf = csrf)
       def client(id: String) = IO.pure(Option.when(id == "skea")(Fixture.this.client))
       // Cookie のセッションだけ（Bearer では通さない）
+      // Cookie の値が b なら別の利用者（佐藤）
       def browserSession(req: Request[IO]) =
-        IO.pure(req.cookies.find(_.name == "svc_session").map(_ => Session(user, "山田")))
+        IO.pure(req.cookies.find(_.name == "svc_session").map(c =>
+          if c.content == "b" then Session(other, "佐藤") else Session(user, "山田")
+        ))
       def userId(s: Session) = s.user
+      def account(uid: UUID) = IO.pure(
+        if uid == user then Some(OAuthProvider.Account("山田<i>", Some("sub-a")))
+        else if uid == other then Some(OAuthProvider.Account("佐藤", Some("sub-b")))
+        else None
+      )
+      def tokenOwner(req: Request[IO], c: OAuthClient, token: String) =
+        IO.pure(
+          Option.when(c.id == "skea" && token == "tok")(user).orElse(Option.when(token == "tok-dev")(UUID.randomUUID()))
+        )
       def consent(req: Request[IO], c: OAuthClient, s: Session, scopes: List[String]) =
         IO.pure(OAuthProvider.Consent(
           s"${c.name} との連携",
@@ -216,17 +229,29 @@ class OAuthProviderSpec extends CatsEffectSuite {
   private def header(r: Response[IO], n: String) = r.headers.get(CIString(n)).map(_.head.value)
   private def query(loc: String): Map[String, String] = Uri.unsafeFromString(loc).query.params
 
-  /** 許可の画面を開いて許可し、認可コードを得る. */
+  /** 許可の画面の hidden の csrf の値. */
+  private def hiddenCsrf(html: String): String =
+    """name="csrf" value="([^"]+)"""".r.findFirstMatchIn(html).map(_.group(1)).getOrElse("")
+
+  /**
+   * 許可の画面を開いて許可し、認可コードを得る. params は画面を開くときの値、posted は送るときの値（省けば params）、
+   * postSession は送るときのセッション（省けば開いたときと同じ）.
+   */
   private def authorize(f: Fixture,
                         decision: String = "allow",
-                        headers: List[(String, String)] = Nil): IO[Response[IO]] =
+                        headers: List[(String, String)] = Nil,
+                        params: Map[String, String] = authParams,
+                        posted: Option[Map[String, String]] = None,
+                        postSession: RequestCookie = session): IO[Response[IO]] =
     for {
-      page <- f.app.run(Request[IO](Method.GET, authorizeUri()).addCookie(session))
+      page <- f.app.run(Request[IO](Method.GET, authorizeUri(params)).addCookie(session))
+      html <- page.as[String](using implicitly, EntityDecoder.text[IO])
       csrf = page.cookies.find(_.name == "__Host-svc_oauth_csrf").get
       res <- f.app.run(
         Request[IO](Method.POST, uri"/oauth/authorize")
-          .withEntity(UrlForm((authParams + ("csrf" -> csrf.content) + ("decision" -> decision)).toSeq*))
-          .addCookie(session).addCookie(RequestCookie(csrf.name, csrf.content))
+          .withEntity(UrlForm((posted.getOrElse(params) + ("csrf" -> hiddenCsrf(html)) +
+            ("decision" -> decision)).toSeq*))
+          .addCookie(postSession).addCookie(RequestCookie(csrf.name, csrf.content))
           .putHeaders(headers.map(Header.ToRaw.keyValuesToRaw)*)
       )
     } yield res
@@ -333,7 +358,7 @@ class OAuthProviderSpec extends CatsEffectSuite {
       )
       none <- f.app.run(
         Request[IO](Method.POST, uri"/oauth/authorize")
-          .withEntity(UrlForm((authParams + ("csrf" -> csrf.content) + ("decision" -> "allow")).toSeq*))
+          .withEntity(UrlForm((authParams + ("csrf" -> hiddenCsrf(html)) + ("decision" -> "allow")).toSeq*))
           .addCookie(session)
       )
       n <- f.codes.get
@@ -342,7 +367,9 @@ class OAuthProviderSpec extends CatsEffectSuite {
       assert(html.contains("<title>skea&lt;b&gt; との連携 | svc</title>"), html)
       assert(html.contains("<h1>skea&lt;b&gt;</h1><p>read,write</p>"))
       assert(html.contains("""<input type="hidden" name="state" value="st 1">"""))
-      assert(html.contains(s"""<input type="hidden" name="csrf" value="${csrf.content}">"""))
+      assertEquals(csrf.content, hiddenCsrf(html))
+      // どのアカウントとして許可するのかを出す（名前はエスケープする）
+      assert(html.contains("<b>山田&lt;i&gt;</b> としてログインしています"), html)
       assertEquals(csrf.path, Some("/"))
       assertEquals(csrf.sameSite, Some(SameSite.Strict))
       assert(csrf.httpOnly && csrf.secure)
@@ -400,7 +427,8 @@ class OAuthProviderSpec extends CatsEffectSuite {
         Json.obj(
           "access_token" -> Json.fromString("tok"),
           "token_type" -> Json.fromString("Bearer"),
-          "scope" -> Json.fromString("read write")
+          "scope" -> Json.fromString("read write"),
+          "sub" -> Json.fromString("sub-a")
         )
       )
       assertEquals(header(t, "Cache-Control"), Some("no-store"))
@@ -517,6 +545,118 @@ class OAuthProviderSpec extends CatsEffectSuite {
       assertEquals(b.status, Status.Ok)
       assertEquals(c.status, Status.Ok)
       assertEquals(rs, List("t1"))
+    }
+  }
+
+  // ---------------------------------------------------------------- 利用者の取り違え（login_hint）
+
+  private def codeOf(r: Response[IO]): Option[String] = query(location(r)).get("code")
+
+  private def exchange(f: Fixture, code: String): IO[(Status, Json)] =
+    token(
+      f,
+      "grant_type" -> "authorization_code",
+      "code" -> code,
+      "redirect_uri" -> "https://skea.example/cb",
+      "code_verifier" -> verifier
+    )().flatMap(r => r.as[Json].map(r.status -> _))
+
+  test("login_hint: 今の利用者と違えば、許可のフォームを出さずにログインし直す道を示す") {
+    val f = new Fixture
+    for {
+      page <-
+        f.app.run(Request[IO](Method.GET, authorizeUri(authParams + ("login_hint" -> "sub-b"))).addCookie(session))
+      html <- page.as[String](using implicitly, EntityDecoder.text[IO])
+    } yield {
+      assertEquals(page.status, Status.Forbidden)
+      assert(html.contains("このサービスには別のアカウント（<b>山田&lt;i&gt;</b>）でログインしています"), html)
+      assert(!html.contains("<form"), html)
+      assert(!html.contains("""value="allow""""))
+      assert(page.cookies.forall(_.name != "__Host-svc_oauth_csrf"))
+      // sruru に login_hint と prompt=select_account を渡してログインし直し、許可の画面に戻る
+      assert(html.contains("/auth/login?returnTo=%2Foauth%2Fauthorize%3F"), html)
+      assert(html.contains("&amp;login_hint=sub-b&amp;prompt=select_account"), html)
+    }
+  }
+
+  test("login_hint: 同じ利用者なら許可でき、トークンの応答に sub が入る") {
+    val f = new Fixture
+    val ps = authParams + ("login_hint" -> "sub-a")
+    for {
+      page <- f.app.run(Request[IO](Method.GET, authorizeUri(ps)).addCookie(session))
+      html <- page.as[String](using implicitly, EntityDecoder.text[IO])
+      r <- authorize(f, params = ps)
+      t <- exchange(f, codeOf(r).get)
+      stored <- f.codes.get
+    } yield {
+      assertEquals(page.status, Status.Ok)
+      assert(html.contains("""<input type="hidden" name="login_hint" value="sub-a">"""), html)
+      assertEquals(t._1, Status.Ok)
+      assertEquals(t._2.hcursor.get[String]("sub"), Right("sub-a"))
+      assertEquals(stored.values.map(_._1.loginHint).toList, List(Some("sub-a")))
+    }
+  }
+
+  test("login_hint: 許可（POST）でも照らす. hidden を書き換える・消すと通らない. 画面の後に別の利用者に替わっても断る") {
+    val f = new Fixture
+    val ps = authParams + ("login_hint" -> "sub-a")
+    for {
+      removed <- authorize(f, params = ps, posted = Some(authParams))
+      changed <- authorize(f, params = ps, posted = Some(authParams + ("login_hint" -> "sub-b")))
+      switched <- authorize(f, params = ps, postSession = RequestCookie("svc_session", "b"))
+      html <- switched.as[String](using implicitly, EntityDecoder.text[IO])
+      n <- f.codes.get
+    } yield {
+      assertEquals(removed.status, Status.BadRequest)
+      assertEquals(changed.status, Status.BadRequest)
+      assertEquals(switched.status, Status.Forbidden)
+      assert(html.contains("別のアカウント（<b>佐藤</b>）"), html)
+      assert(n.isEmpty)
+    }
+  }
+
+  test("login_hint: 認可コードに保存した値と、許可した利用者の sub が違えばトークンを出さない") {
+    val f = new Fixture
+    val code = "c" * 43
+    for {
+      _ <- f.host.codes.createCode(
+        Crypto.sha256(code),
+        OAuthCode("skea", "https://skea.example/cb", f.user, challenge, "read", Some("sub-b")),
+        Instant.now().plusSeconds(60)
+      )
+      t <- exchange(f, code)
+      is <- f.issued.get
+    } yield {
+      assertEquals(t._1, Status.BadRequest)
+      assertEquals(t._2.hcursor.get[String]("error"), Right("invalid_grant"))
+      assertEquals(t._2.hcursor.get[String]("error_description"), Right(OAuthProvider.AccountMismatchDescription))
+      assert(is.isEmpty)
+    }
+  }
+
+  test("whoami: クライアントの認証が要る. 持ち主の sub だけを返す（知らないトークンは active=false）") {
+    val f = new Fixture
+    def whoami(auth: Option[Authorization], form: (String, String)*) = {
+      val r = Request[IO](Method.POST, uri"/oauth/whoami").withEntity(UrlForm(form*))
+      f.app.run(auth.fold(r)(r.putHeaders(_)))
+    }
+    for {
+      a <- whoami(None, "token" -> "tok")
+      b <- whoami(Some(basic()), "token" -> "tok")
+      bj <- b.as[Json]
+      c <- whoami(Some(basic()), "token" -> "other")
+      cj <- c.as[Json]
+      d <- whoami(Some(basic()))
+      e <- whoami(Some(basic()), "token" -> "tok-dev")
+      ej <- e.as[Json]
+    } yield {
+      assertEquals(a.status, Status.Unauthorized)
+      assertEquals(bj, Json.obj("active" -> Json.True, "sub" -> Json.fromString("sub-a")))
+      assertEquals(header(b, "Cache-Control"), Some("no-store"))
+      assertEquals(cj, Json.obj("active" -> Json.False))
+      assertEquals(d.status, Status.BadRequest)
+      // 持ち主が分からない（利用者がいない）ものは active=false
+      assertEquals(ej, Json.obj("active" -> Json.False))
     }
   }
 }

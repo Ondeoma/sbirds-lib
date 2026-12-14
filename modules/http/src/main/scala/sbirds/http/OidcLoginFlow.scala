@@ -103,6 +103,12 @@ object OidcLoginFlow {
     /** IdP が付けた error パラメータを見るか（見るなら最初に確かめて Failure.IdpError にする）. */
     def idpErrorParam: Boolean = false
 
+    /**
+     * 再認証を受けるか. 真なら、画面が `prompt=login` で求めたときに IdP に `max_age=0` も付ける
+     * （本人にもう一度認証させ、戻ってきた ID トークンの auth_time を新しくする. [[withMaxAge]]）.
+     */
+    def reauth: Boolean = false
+
     /** ログインの後に戻る先（同じサイトのパスだけにすること. SafePath）. */
     def returnTo(req: Request[IO]): String
 
@@ -132,6 +138,11 @@ object OidcLoginFlow {
     HttpParts.param(req, "login_hint").filter(h => h.nonEmpty && h.length <= 256).map("login_hint" -> _).toList ++
       HttpParts.param(req, "prompt").filter(Set("select_account", "login")).map("prompt" -> _).toList
 
+  /** prompt=login のときは max_age=0 を足す（max_age が既にあれば足さない）. */
+  def withMaxAge(extra: List[(String, String)]): List[(String, String)] =
+    if extra.contains("prompt" -> "login") && !extra.exists(_._1 == "max_age") then extra :+ ("max_age" -> "0")
+    else extra
+
   /** `GET /auth/login` */
   def login[R](h: Host[R])(req: Request[IO]): IO[Response[IO]] = {
     val back = h.returnTo(req)
@@ -140,7 +151,12 @@ object OidcLoginFlow {
         val state = Crypto.randomToken(); val verifier = Crypto.randomToken(48); val nonce = Crypto.randomToken()
         // state をこのブラウザの Cookie にも入れ、戻ってきたときに照合する
         h.saveState(state, verifier, nonce, back) *>
-          idp.authorizationUri(state, verifier, nonce, passThrough(req)).flatMap(u =>
+          idp.authorizationUri(
+            state,
+            verifier,
+            nonce,
+            if h.reauth then withMaxAge(passThrough(req)) else passThrough(req)
+          ).flatMap(u =>
             h.redirect(u.renderString).map(_.addCookie(h.cookie.set(state)))
           )
       case None => h.withoutIdp(req, back)

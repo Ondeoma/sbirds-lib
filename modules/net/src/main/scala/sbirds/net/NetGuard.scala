@@ -73,12 +73,23 @@ object NetGuard {
     def of(allowPrivate: Boolean): Policy = if allowPrivate then privateNet else publicOnly
   }
 
-  /** 断った理由（文言は各サービスで作ってよい. message は既定の文言）. */
+  /**
+   * 断った理由（文言は各サービスで作ってよい. message は既定の文言）.
+   * message（利用者に見せる・送信の結果に残る）には宛先のホスト・IP を入れない（内部のネットワークの様子を漏らさない）.
+   * ホストはログにだけ出す（[[detail]]）.
+   */
   enum Rejected(val message: String) extends Exception(message) {
     case InvalidUrl extends Rejected("URL が正しくありません")
     case BadScheme extends Rejected("URL は http:// か https:// で始まるものにしてください")
-    case Unresolvable(host: String) extends Rejected(s"ホスト $host を名前解決できません")
-    case Internal(host: String) extends Rejected(s"内部のアドレス（$host）にはつなげません")
+    case Unresolvable(host: String) extends Rejected("ホストを名前解決できません")
+    case Internal(host: String) extends Rejected("内部のアドレスにはつなげません")
+
+    /** ログに出す詳しい理由（宛先のホストも入れる）. */
+    def detail: String = this match {
+      case Unresolvable(h) => s"$message: $h"
+      case Internal(h) => s"$message: $h"
+      case _ => message
+    }
   }
 
   /** そのアドレスへつないでよいか. */

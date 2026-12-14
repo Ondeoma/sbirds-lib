@@ -86,5 +86,6 @@ object IdpRevokeSql {
   /** 開発用のログイン（DevIdp・手元のログイン）の sub の頭. */
   val DevPrefix = "dev:"
 
-  private val Ident = "[A-Za-z_][A-Za-z0-9_]*".r
+  /** 表・列の名前の形（Fragment.const で埋める名前の確認に使う）. */
+  val Ident = "[A-Za-z_][A-Za-z0-9_]*".r
 }
