@@ -250,7 +250,24 @@ lazy val testkit = (project in file("modules/testkit"))
   )
 
 lazy val root = (project in file("."))
-  .aggregate(shared.jvm, shared.js, observe, auth, http, push, web, mail, storage, links, devidp, db, net, oauth, mcp, testkit)
+  .aggregate(
+    shared.jvm,
+    shared.js,
+    observe,
+    auth,
+    http,
+    push,
+    web,
+    mail,
+    storage,
+    links,
+    devidp,
+    db,
+    net,
+    oauth,
+    mcp,
+    testkit
+  )
   .settings(name := "sbirds-lib", publish / skip := true)
 
 // JDK 25 以上でビルドする（本番も JDK 25 で動かす）

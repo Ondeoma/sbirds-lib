@@ -89,6 +89,9 @@ object McpServer {
     def denied(s: S, t: McpTool[C]): Option[String] =
       Option.when(!canWrite(s) && !t.readOnly)(settings.readOnlyDenied)
 
+    /** tools/list に、そのキーで使えないツールを載せないか（既定は Settings.hideDenied. エージェント専用アカウントは隠すなど）. */
+    def hidesDenied(s: S): Boolean = settings.hideDenied
+
     /** initialize で返す説明の文. */
     def instructions(s: S): String
   }
@@ -196,7 +199,7 @@ final class McpServer[S, C](host: McpServer.Host[S, C]) {
             )))
           case "ping" => IO.pure(Some(ok(id, Json.obj())))
           case "tools/list" =>
-            val listed = if settings.hideDenied then host.tools.filter(host.denied(s, _).isEmpty) else host.tools
+            val listed = if host.hidesDenied(s) then host.tools.filter(host.denied(s, _).isEmpty) else host.tools
             IO.pure(Some(ok(id, Json.obj("tools" -> listed.map(_.json).asJson))))
           case "tools/call" =>
             val name = params.get[String]("name").getOrElse("")

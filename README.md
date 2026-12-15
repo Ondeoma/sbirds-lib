@@ -20,6 +20,24 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.32（エージェント専用アカウントの部品）
+
+足しただけで、既存の API の形・挙動は変えていない。
+
+- `sbirds.shared.AgentAccounts`: エージェント専用アカウント（skakapo などの AI エージェントが API キーで使う、ログインしないアカウント）の
+  sub の接頭辞 `agent:`・判定・名前の確認・監査ログの経路（`via("mcp", sub)` は専用アカウントなら `agent-mcp`）。
+  画面と共用の DTO（`AgentAccountDto`・`AgentKeyDto`・`CreatedAgentKeyDto`・`CreateAgentReq`・`UpdateAgentReq`・`CreateAgentKeyReq`）。
+- `sbirds.db.AgentSql`: 利用者の表・API キーの表の名前を渡す SQL（作成・一覧・名前の変更と止める・参照のみのキーの発行と失効）。
+  キーの表の権限の列は `readOnly`（既定 `scopes = {read}`）、利用者の表の not null の列は `extra` で足す。
+- `sbirds.http.AgentAdminRoutes`: 管理画面の「エージェント」の API（`/api/admin/agents`、`…/{id}`、`…/{id}/keys`、`…/{id}/keys/{key}`）。
+  キーはいつも参照のみで、値は発行の応答で一度だけ返す（保存はハッシュだけ）。管理者の確認・監査ログ・エラーコードは `Host` でサービスが渡す。
+  期限を必須にするサービスは `maxKeyDays` を渡す（指定なし・超えたときはその日数）。
+- `sbirds.web.parts.AgentAccountsAdmin`（`.st`）・`sbirds.web.AgentAccountsApi`: 上の API の画面（作成・名前・止める・キーの発行と失効）。
+- `sbirds.mcp.McpServer.Host.hidesDenied(s)`: そのキーで tools/list に使えないツールを載せないか（既定は `Settings.hideDenied`）。
+  専用アカウントは `isAgent` で true にし、変更するツールを一覧にも出さない。
+- 使うサービスは、OIDC のログインで `agent:` の sub を断り、IdP との照らし合わせ（`IdpRevokeSql.subs`）から `AgentAccounts.Prefix` を外し、
+  管理者の判定と利用者の一覧・管理者にする操作から専用アカウントを外す。
+
 ### v0.5.31（セッションの id_token の列を消す・チャットの本文などを lib にまとめる）
 
 API の形が変わる（各サービスで直す）。v0.5.28 の「次の版で消す」の続き。
