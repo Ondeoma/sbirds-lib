@@ -25,8 +25,9 @@ usage() {
   each <コマンド...>   全リポジトリの直下でコマンドを実行する（例: each git log --oneline -1）
   fmt                 全リポジトリで scalafmtAll scalafmtSbt を実行する
   fmt-check           全リポジトリで scalafmtCheckAll scalafmtSbtCheck を実行する
-  test                全リポジトリで sbt test を実行し、結果をまとめる. 先に sbirds-lib を 1 回だけコンパイルし、
-                      JOBS 本（既定 2）ずつ並べて流す（ログは $TMPDIR/sbirds-test.*/）
+  test [--changed]    全リポジトリで sbt test を実行し、結果をまとめる. 先に sbirds-lib を 1 回だけコンパイルし、
+                      JOBS 本（既定 6）ずつ並べて流す（ログは $TMPDIR/sbirds-test.*/）. --changed は未コミット・
+                      未プッシュの変更があるものだけを流す（sbirds-lib に変更があれば全部）
   sync-scripts        sbirds-lib/scripts の共通スクリプトと、sbirds-lib/templates の共通ファイル
                       （logback.xml・sw.js・vite-scalajs.js・ha-up.sh・haproxy.cfg）を各リポジトリに配る
   check-scripts       各リポジトリの共通スクリプト・共通ファイルが sbirds-lib と同じか確かめる（違えば終了コード 1）
@@ -63,6 +64,23 @@ prebuild_lib() {
     (cd "$ROOT/$s" && sbt -batch -no-colors "{$uri}root/compile" > "$LOGDIR/prebuild-lib.log" 2>&1) || {
       grep -E '\[error\]' "$LOGDIR/prebuild-lib.log" | head -20; echo "lib のコンパイルに失敗しました（ログ: ${LOGDIR}/prebuild-lib.log）"; return 1; }
   done
+}
+
+# 未コミット・未プッシュの変更があるリポジトリ. sbirds-lib のコード（modules・build.sbt・project）が変わっていれば、
+# 全サービスが影響を受けるので全部. sbirds-lib の tools・README などだけの変更は数えない.
+changed_files() {
+  { git -C "$ROOT/$1" status --porcelain | cut -c4-; git -C "$ROOT/$1" diff --name-only '@{u}..HEAD' 2>/dev/null || echo '?'; } | sed '/^$/d'
+}
+changed_repos() {
+  local r ch=()
+  for r in $(repos); do
+    if [ "$r" = sbirds-lib ]; then
+      changed_files "$r" | grep -qE '^(modules/|build\.sbt|project/|\?)' && { repos; return; }
+    elif [ -n "$(changed_files "$r")" ]; then
+      ch+=("$r")
+    fi
+  done
+  echo "${ch[*]:-}"
 }
 
 # 1 つのリポジトリで sbt test を流し、結果を $LOGDIR/result-<名前> に「ok|NG 秒 件数」で残す（xargs から並べて呼ぶ）.
@@ -136,6 +154,11 @@ case "$cmd" in
   fmt) f() { sbt -batch -no-colors scalafmtAll scalafmtSbt >/dev/null && echo ok; }; run_all f $(repos) ;;
   fmt-check) f() { sbt -batch -no-colors scalafmtCheckAll scalafmtSbtCheck 2>&1 | grep -E '\[(warn|error)\]' | head -20; [ "${PIPESTATUS[0]}" -eq 0 ]; }; run_all f $(repos) ;;
   test)
+    if [ "${1:-}" = --changed ]; then
+      REPOS=$(changed_repos); export REPOS
+      [ -n "$REPOS" ] || { echo "変更のあるリポジトリはありません"; exit 0; }
+      echo "対象: $REPOS"
+    fi
     LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/sbirds-test.XXXXXX")
     # 各サービスは sbirds-lib をソースで参照し、同じ target（SBIRDS_LIB の手元、またはタグごとの
     # ~/.sbt/1.0/staging）にコンパイルする. 並べて流すと、ほかの sbt が作り直している途中の空の target を読んで
@@ -146,7 +169,7 @@ case "$cmd" in
     # lib 自身のテストは、lib を作り直すので先に 1 本で流す
     if repos | tr ' ' '\n' | grep -qx sbirds-lib; then test_one sbirds-lib; fi
     prebuild_lib || exit 1
-    services | xargs -P "${JOBS:-2}" -I{} bash -c 'test_one "$@"' _ {}
+    services | xargs -P "${JOBS:-6}" -I{} bash -c 'test_one "$@"' _ {}
     echo
     ng=()
     for r in $(repos); do
@@ -154,7 +177,7 @@ case "$cmd" in
       printf '%-12s %-4s %4s 秒 %s 件\n' "$r" "$st" "$sec" "$n"
       [ "$st" = ok ] || ng+=("$r")
     done
-    echo "全体 $(( $(date +%s) - started )) 秒（同時に ${JOBS:-2} 本. ログ: ${LOGDIR}）"
+    echo "全体 $(( $(date +%s) - started )) 秒（同時に ${JOBS:-6} 本. ログ: ${LOGDIR}）"
     if [ ${#ng[@]} -gt 0 ]; then echo "失敗: ${ng[*]}"; exit 1; fi
     echo "すべて成功" ;;
   sync-scripts)
