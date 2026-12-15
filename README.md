@@ -719,6 +719,7 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 | `Dates` | `dateTime(t)`（2026/11/15 09:30）・`ago(t)`（「3分前」。7 日を超えたら日付） |
 | `ApiBase` | `object Api extends ApiBase` の共通部分（get・post・put・patch・delete・`deleteWith`（本文つき）・`postRaw`・`putRaw`（画像などをそのまま）・`postFile`（multipart の file）・query・seg）。401 はログインへ |
 | `Toasts`・`parts.ToastHost` | お知らせ（`show(text, link, error, action, ms)`・`withAction(text, label)(f)`・`error`・`report`）。`duration`・`errorDuration`・`max` を起動時に変えられる。ボタンのクラスは `act` |
+| `Badge` | 未読の数を画面の外に出す（`set(n)`）。タブの題名の頭に「(n) 」、タブのアイコンの右上に赤い丸と数（別のオリジンのロゴで CORS を許していなければ付けない）、インストールした Web アプリのアイコンに数（Badging API）。`AppNames.relogo` でロゴに替えても印を描き直す。画面を閉じている間は `sw.js` がプッシュ通知を受けたときにアプリのアイコンに印を付ける（ペイロードの `badge` が数ならその数） |
 | `Dialog`・`parts.DialogHost` | 確認・入力・選択（`confirm`・`prompt(danger, placeholder)`・`choose(radio, onCancel)`・`alert`） |
 | `LeaveGuard.install(dirty)` | 保存していない変更があるときに、画面を移る・閉じる前に確かめる |
 | `parts.Avatar`・`parts.Combo`・`Person`・`Opt` | 人のアイコン、オートコンプリート（`onQuery`・`filter = false` でサーバーの検索にも使える） |

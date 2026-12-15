@@ -22,8 +22,12 @@ object Pwa {
 
   private def isLocalDev: Boolean = Set("localhost", "127.0.0.1").contains(dom.window.location.hostname)
 
-  /** 起動時に呼ぶ. 開発中（localhost）は localStorage の sw.dev=1 のときだけ（キャッシュで画面の変更が見えなくならないよう）. */
-  def register(): Unit =
+  /**
+   * 起動時に呼ぶ. 開発中（localhost）は localStorage の sw.dev=1 のときだけ（キャッシュで画面の変更が見えなくならないよう）.
+   * 画面を閉じている間にプッシュ通知でアプリのアイコンに付いた印（sw.js）は、開いたら今の未読の数に合わせる（Badge）.
+   */
+  def register(): Unit = {
+    Badge.sync()
     if (supportsSw && (!isLocalDev || scala.util.Try(dom.window.localStorage.getItem("sw.dev")).toOption.contains("1")))
       dom.window.addEventListener(
         "load",
@@ -31,6 +35,7 @@ object Pwa {
           nav.serviceWorker.register("/sw.js").asInstanceOf[js.Promise[js.Any]].toFuture.failed.foreach(_ => ())
         }
       )
+  }
 
   private val isIos = js.RegExp("iPhone|iPad|iPod").test(dom.window.navigator.userAgent)
   private def standalone: Boolean =

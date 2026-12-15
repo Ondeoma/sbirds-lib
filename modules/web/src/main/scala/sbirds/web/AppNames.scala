@@ -45,15 +45,14 @@ object AppNames {
    */
   def relogo(url: String): Unit = {
     val u = url.trim
-    if (u.nonEmpty)
-      dom.document.querySelectorAll("link[rel~='icon']").foreach { n =>
-        val l = n.asInstanceOf[dom.Element]
-        if (l.getAttribute("href") != u) {
-          l.setAttribute("href", u)
-          l.removeAttribute("type")
-          l.removeAttribute("sizes")
-        }
+    if (u.nonEmpty) {
+      val ls = dom.document.querySelectorAll("link[rel~='icon']").toList.map(_.asInstanceOf[dom.Element])
+      // 未読の印（Badge）を描いているときは href が描いた画像なので、元のアイコンの URL で比べる
+      if (ls.exists(l => Option(l.getAttribute(Badge.BaseAttr)).getOrElse(l.getAttribute("href")) != u)) {
+        ls.foreach { l => l.removeAttribute("type"); l.removeAttribute("sizes") }
+        Badge.rebase(u)
       }
+    }
   }
 
   private def selfLogo(m: Map[String, String]): Option[String] =
