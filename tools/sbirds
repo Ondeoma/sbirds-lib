@@ -83,15 +83,27 @@ changed_repos() {
   echo "${ch[*]:-}"
 }
 
-# 1 つのリポジトリで sbt test を流し、結果を $LOGDIR/result-<名前> に「ok|NG 秒 件数 コミット」で残す（xargs から並べて呼ぶ）.
+# 1 つのリポジトリで sbt test を流し、結果を $LOGDIR/result-<名前> に「ok|NG 秒 通った件数 コミット 飛ばした件数」で残す
+# （xargs から並べて呼ぶ）. 開発用の環境変数（scripts/dev-env.sh）を読み、試験の DB（TEST_DATABASE_URL など. 無ければ
+# DATABASE_URL に _test を付けたもの）を渡す. 渡さないと、DB を使う試験（sbirds.testkit.DbSuite）は飛ばされる.
 test_one() {
-  local r=$1 log="$LOGDIR/test-$1.log" t=$(date +%s) st=ok n
-  (cd "$ROOT/$r" && sbt -batch -no-colors test > "$log" 2>&1) || st=NG
-  n=$(grep -oE 'Passed: Total [0-9]+' "$log" | awk '{s+=$3} END{print s+0}')
+  local r=$1 log="$LOGDIR/test-$1.log" t=$(date +%s) st=ok n sk
+  (
+    cd "$ROOT/$r" || exit 1
+    [ -f scripts/dev-env.sh ] && source scripts/dev-env.sh >/dev/null 2>&1
+    if [ -n "${DATABASE_URL:-}" ]; then
+      export TEST_DATABASE_URL=${TEST_DATABASE_URL:-${DATABASE_URL}_test}
+      export TEST_DATABASE_USER=${TEST_DATABASE_USER:-${DATABASE_USER:-}} TEST_DATABASE_PASSWORD=${TEST_DATABASE_PASSWORD:-${DATABASE_PASSWORD:-}}
+    fi
+    sbt -batch -no-colors test > "$log" 2>&1
+  ) || st=NG
+  n=$(grep -oE 'Errors [0-9]+, Passed [0-9]+' "$log" | awk '{s+=$4} END{print s+0}')
+  sk=$(grep -oE 'Skipped [0-9]+' "$log" | awk '{s+=$2} END{print s+0}')
   # 流したコミット（未コミットの変更があれば -dirty）. sbirds-deploy の tools/handoff.py が HEAD と照らす
   local c; c=$(git -C "$ROOT/$r" rev-parse HEAD)$([ -n "$(git -C "$ROOT/$r" status --porcelain)" ] && echo -dirty)
-  echo "$st $(( $(date +%s) - t )) $n $c" > "$LOGDIR/result-$r"
-  if [ $st = ok ]; then echo "$r: 成功（$n 件）"; else echo "$r: 失敗"; grep -E '\[error\]|==> X' "$log" | head -10 | sed "s#^#  #"; echo "  ログ: $log"; fi
+  echo "$st $(( $(date +%s) - t )) $n $c $sk" > "$LOGDIR/result-$r"
+  local note=""; [ "$sk" != 0 ] && note="・飛ばした $sk 件"
+  if [ $st = ok ]; then echo "$r: 成功（$n 件${note}）"; else echo "$r: 失敗"; grep -E '\[error\]|==> X' "$log" | head -10 | sed "s#^#  #"; echo "  ログ: $log"; fi
 }
 
 # 各リポジトリで関数を実行し、失敗したものを最後に一覧する: run_all <関数> <対象の一覧>
@@ -175,8 +187,8 @@ case "$cmd" in
     echo
     ng=()
     for r in $(repos); do
-      read -r st sec n _ < "$LOGDIR/result-$r" 2>/dev/null || { st=中断; sec=-; n=-; }
-      printf '%-12s %-4s %4s 秒 %s 件\n' "$r" "$st" "$sec" "$n"
+      sk=0; read -r st sec n _ sk < "$LOGDIR/result-$r" 2>/dev/null || { st=中断; sec=-; n=-; }
+      printf '%-12s %-4s %4s 秒 %s 件%s\n' "$r" "$st" "$sec" "$n" "$([ "${sk:-0}" != 0 ] && echo "（飛ばした ${sk} 件）")"
       [ "$st" = ok ] || ng+=("$r")
     done
     echo "全体 $(( $(date +%s) - started )) 秒（同時に ${JOBS:-6} 本. ログ: ${LOGDIR}）"
