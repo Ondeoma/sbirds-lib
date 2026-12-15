@@ -83,12 +83,14 @@ changed_repos() {
   echo "${ch[*]:-}"
 }
 
-# 1 つのリポジトリで sbt test を流し、結果を $LOGDIR/result-<名前> に「ok|NG 秒 件数」で残す（xargs から並べて呼ぶ）.
+# 1 つのリポジトリで sbt test を流し、結果を $LOGDIR/result-<名前> に「ok|NG 秒 件数 コミット」で残す（xargs から並べて呼ぶ）.
 test_one() {
   local r=$1 log="$LOGDIR/test-$1.log" t=$(date +%s) st=ok n
   (cd "$ROOT/$r" && sbt -batch -no-colors test > "$log" 2>&1) || st=NG
   n=$(grep -oE 'Passed: Total [0-9]+' "$log" | awk '{s+=$3} END{print s+0}')
-  echo "$st $(( $(date +%s) - t )) $n" > "$LOGDIR/result-$r"
+  # 流したコミット（未コミットの変更があれば -dirty）. sbirds-deploy の tools/handoff.py が HEAD と照らす
+  local c; c=$(git -C "$ROOT/$r" rev-parse HEAD)$([ -n "$(git -C "$ROOT/$r" status --porcelain)" ] && echo -dirty)
+  echo "$st $(( $(date +%s) - t )) $n $c" > "$LOGDIR/result-$r"
   if [ $st = ok ]; then echo "$r: 成功（$n 件）"; else echo "$r: 失敗"; grep -E '\[error\]|==> X' "$log" | head -10 | sed "s#^#  #"; echo "  ログ: $log"; fi
 }
 
@@ -173,7 +175,7 @@ case "$cmd" in
     echo
     ng=()
     for r in $(repos); do
-      read -r st sec n < "$LOGDIR/result-$r" 2>/dev/null || { st=中断; sec=-; n=-; }
+      read -r st sec n _ < "$LOGDIR/result-$r" 2>/dev/null || { st=中断; sec=-; n=-; }
       printf '%-12s %-4s %4s 秒 %s 件\n' "$r" "$st" "$sec" "$n"
       [ "$st" = ok ] || ng+=("$r")
     done
