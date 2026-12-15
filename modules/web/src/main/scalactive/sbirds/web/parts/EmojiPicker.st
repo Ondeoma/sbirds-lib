@@ -12,14 +12,35 @@ case class Props(onPick: String => Unit,
                  right: Boolean = false)
 
 case class State(act: ActionState, tab: RV[String], q: RV[String] = RV(""), adding: RV[Boolean] = RV(false), name: RV[String] = RV(""),
-                 input: ElementRef[dom.HTMLInputElement] = ElementRef())
+                 input: ElementRef[dom.HTMLInputElement] = ElementRef(), root: ElementRef[dom.HTMLElement] = ElementRef())
 
 // 最初は 1 つ目の分類（よく使う）を開く
 def initState(props: Props) = State(useAction(), RV(props.categories.headOption.map(_._1).getOrElse(Custom)))
 
 def mounted(s: State): Unit = {
   CustomEmojis.load()
+  s.root.foreach(fit)
   s.input.foreach(_.focus())
+}
+
+/** 画面と、はみ出しを隠す親（スレッドの欄など）の内側に収める（狭ければ幅を縮め、横にずらす）. */
+def fit(el: dom.HTMLElement): Unit = {
+  val Margin = 4.0
+  var lo = 0.0
+  var hi = dom.window.innerWidth.toDouble
+  var p = el.parentElement
+  while (p != null) {
+    if (dom.window.getComputedStyle(p).overflowX != "visible") {
+      val r = p.getBoundingClientRect()
+      lo = math.max(lo, r.left); hi = math.min(hi, r.right)
+    }
+    p = p.parentElement
+  }
+  val room = hi - lo - Margin * 2
+  if (room > 0 && el.getBoundingClientRect().width > room) el.style.width = s"${room}px"
+  val r = el.getBoundingClientRect()
+  val dx = if (r.left < lo + Margin) lo + Margin - r.left else if (r.right > hi - Margin) hi - Margin - r.right else 0.0
+  if (dx != 0) el.style.transform = s"translateX(${dx}px)"
 }
 
 val Custom = "カスタム"
@@ -62,7 +83,7 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
 </script>
 
 <template>
-  <div :class='"picker" + (if (props.down) " down" else "") + (if (props.right) " right" else "")' @mousedown.stop="()">
+  <div ref="s.root" :class='"picker" + (if (props.down) " down" else "") + (if (props.right) " right" else "")' @mousedown.stop="()">
     <form class="find" @submit.prevent="pickFirst(s, props)">
       <input type="search" v-model="s.q" ref="s.input" placeholder="絵文字を探す（例: いいね、笑顔、thumbs）" class="small-in"
         @keydown="escape(s, props, event)">
