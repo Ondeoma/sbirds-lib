@@ -76,7 +76,7 @@ self.addEventListener('push', (e) => {
 })
 
 // インストールした Web アプリのアイコンに印を付ける（Badging API）. 画面が開いていれば、画面が正しい数を出すので触らない.
-// ペイロードに badge（未読の数）があればその数、なければ数のない印にする
+// ペイロードに badge（未読の数）があればその数（0 なら消す）、なければ数のない印にする
 function appBadge(n) {
   if (!self.navigator.setAppBadge) return Promise.resolve()
   return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {

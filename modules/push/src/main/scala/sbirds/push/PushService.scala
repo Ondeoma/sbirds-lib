@@ -32,7 +32,8 @@ final class PushService(store: PushStore, http: Client[IO], keys: VapidKeys, sub
       "title" -> Json.fromString(m.title.take(200)),
       "body" -> Json.fromString(body),
       "url" -> Json.fromString(m.url.take(1000)),
-      "tag" -> m.tag.fold(Json.Null)(t => Json.fromString(t.take(200)))
+      "tag" -> m.tag.fold(Json.Null)(t => Json.fromString(t.take(200))),
+      "badge" -> m.badge.fold(Json.Null)(n => Json.fromInt(math.max(0, n)))
     ).noSpaces.getBytes("UTF-8")
     Iterator.iterate(m.body.take(1000))(b => b.take(b.length / 2)).map(json)
       .find(_.length <= WebPush.MaxPayload).getOrElse(json(""))

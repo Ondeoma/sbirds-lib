@@ -6,6 +6,7 @@ import scala.scalajs.js
 
 /**
  * 未読の数を、画面の外から見えるように出す. 各サービスは、未読の数が変わるたびに `Badge.set(n)` を呼ぶだけでよい.
+ * 数のない印（未読はあるが数えるものがないとき）は `Badge.set(0, dot = true)`（題名に「(•) 」、アイコンに小さな赤い丸）.
  *   - タブの題名の頭に「(n) 」を付ける（画面が題名を変えても付け直す）
  *   - タブのアイコン（favicon）の右上に、赤い丸と数を描く（9 を超えたら「9+」）
  *   - インストールした Web アプリ（Dock・タスクバー）のアイコンに数を出す（Badging API. 対応するブラウザだけ）
@@ -14,19 +15,22 @@ import scala.scalajs.js
 object Badge {
 
   private var count = 0
+  private var dot = false
   private var installed = false
   private var drawing = 0
-  private val Prefix = "^\\(\\d+\\) ".r
+  private val Prefix = "^\\((\\d+|•)\\) ".r
 
   /** 元のアイコンの URL を覚えておく属性（AppNames.relogo がロゴに替えたときも、ここを書き換える）. */
   private[web] val BaseAttr = "data-badge-base"
 
-  /** 未読の数を n にする（0 なら印を消す）. */
-  def set(n: Int): Unit = {
+  /** 未読の数を n にする（0 なら印を消す. dot なら 0 のときに数のない印を出す）. */
+  def set(n: Int, dot: Boolean = false): Unit = {
     val v = math.max(0, n)
+    val d = dot && v == 0
     if (!installed) install()
-    if (v != count) {
+    if (v != count || d != this.dot) {
       count = v
+      this.dot = d
       retitle()
       redraw()
       appBadge()
@@ -35,6 +39,9 @@ object Badge {
 
   def current: Int = count
 
+  /** 印が出ているか（数か、数のない印）. */
+  private def shown: Boolean = count > 0 || dot
+
   /** アプリのアイコンを今の数に合わせる（未読の数を持たないサービスでも、プッシュ通知で付いた印を消す. Pwa.register が呼ぶ）. */
   def sync(): Unit = appBadge()
 
@@ -42,7 +49,7 @@ object Badge {
 
   private def retitle(): Unit = {
     val base = Prefix.replaceFirstIn(dom.document.title, "")
-    val want = if (count > 0) s"($count) $base" else base
+    val want = if (count > 0) s"($count) $base" else if (dot) s"(•) $base" else base
     if (dom.document.title != want) dom.document.title = want
   }
 
@@ -68,9 +75,9 @@ object Badge {
   private[web] def rebase(url: String): Unit = {
     links.foreach { l =>
       l.setAttribute(BaseAttr, url)
-      if (count == 0) l.setAttribute("href", url)
+      if (!shown) l.setAttribute("href", url)
     }
-    if (count > 0) redraw()
+    if (shown) redraw()
   }
 
   /**
@@ -83,7 +90,7 @@ object Badge {
     val ls = links
     ls.foreach(l => if (l.getAttribute(BaseAttr) == null) l.setAttribute(BaseAttr, baseOf(l)))
     val base = ls.headOption.map(baseOf).getOrElse("")
-    if (count == 0 || base.isEmpty) ls.foreach(l => l.setAttribute("href", baseOf(l)))
+    if (!shown || base.isEmpty) ls.foreach(l => l.setAttribute("href", baseOf(l)))
     else {
       val img = dom.document.createElement("img").asInstanceOf[dom.HTMLImageElement]
       val abs = new dom.URL(base, dom.window.location.href)
@@ -101,8 +108,8 @@ object Badge {
     c.height = size
     val g = c.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
     g.drawImage(img, 0, 0, size, size)
-    val r = 17.0
-    val (x, y) = (size - r, r)
+    val r = if (count > 0) 17.0 else 11.0
+    val (x, y) = (size - r - 1, r + 1)
     g.beginPath()
     g.arc(x, y, r, 0, 2 * math.Pi)
     g.fillStyle = "#e5484d"
@@ -110,12 +117,14 @@ object Badge {
     g.lineWidth = 3
     g.strokeStyle = "#ffffff"
     g.stroke()
-    val label = if (count > 9) "9+" else count.toString
-    g.fillStyle = "#ffffff"
-    g.font = s"bold ${if (label.length > 1) 20 else 24}px sans-serif"
-    g.textAlign = "center"
-    g.textBaseline = "middle"
-    g.fillText(label, x, y + 1)
+    if (count > 0) {
+      val label = if (count > 9) "9+" else count.toString
+      g.fillStyle = "#ffffff"
+      g.font = s"bold ${if (label.length > 1) 20 else 24}px sans-serif"
+      g.textAlign = "center"
+      g.textBaseline = "middle"
+      g.fillText(label, x, y + 1)
+    }
     c.toDataURL("image/png")
   }.toOption
 
@@ -124,7 +133,7 @@ object Badge {
   private def appBadge(): Unit = {
     val nav = dom.window.navigator.asInstanceOf[js.Dynamic]
     if (!js.isUndefined(nav.setAppBadge)) {
-      val p = if (count > 0) nav.setAppBadge(count) else nav.clearAppBadge()
+      val p = if (count > 0) nav.setAppBadge(count) else if (dot) nav.setAppBadge() else nav.clearAppBadge()
       if (!js.isUndefined(p)) p.asInstanceOf[js.Promise[Unit]].`catch`((_: Any) => ())
     }
   }
