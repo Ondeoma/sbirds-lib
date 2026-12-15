@@ -25,7 +25,8 @@ usage() {
   each <コマンド...>   全リポジトリの直下でコマンドを実行する（例: each git log --oneline -1）
   fmt                 全リポジトリで scalafmtAll scalafmtSbt を実行する
   fmt-check           全リポジトリで scalafmtCheckAll scalafmtSbtCheck を実行する
-  test                全リポジトリで sbt test を実行し、結果をまとめる（ログは /tmp/sbirds-test-<名前>.log）
+  test                全リポジトリで sbt test を実行し、結果をまとめる. 先に sbirds-lib を 1 回だけコンパイルし、
+                      JOBS 本（既定 2）ずつ並べて流す（ログは $TMPDIR/sbirds-test.*/）
   sync-scripts        sbirds-lib/scripts の共通スクリプトと、sbirds-lib/templates の共通ファイル
                       （logback.xml・sw.js・vite-scalajs.js・ha-up.sh・haproxy.cfg）を各リポジトリに配る
   check-scripts       各リポジトリの共通スクリプト・共通ファイルが sbirds-lib と同じか確かめる（違えば終了コード 1）
@@ -43,6 +44,35 @@ repos() {
   done
 }
 services() { for r in $(repos); do [ "$r" = sbirds-lib ] || echo "$r"; done; }
+
+# sbirds-lib を、各サービスが参照する場所に 1 回だけコンパイルする（test から呼ぶ）. lib 自身の sbt と、サービスから
+# 参照したときの sbt とでは、同じ target でもコンパイルし直しになるので、サービスの中から作る.
+# 参照先は SBIRDS_LIB があればその手元の lib、無ければ各サービスの build.sbt のタグ.
+prebuild_lib() {
+  local s uri uris lib
+  if [ -n "${SBIRDS_LIB:-}" ]; then
+    s=$(services | head -1); [ -n "$s" ] || return 0
+    lib=$(cd "$ROOT/$s" && cd "$SBIRDS_LIB" && pwd -P) || { echo "SBIRDS_LIB が見つかりません: $SBIRDS_LIB"; return 1; }
+    uris="file:$lib/"
+  else
+    uris=$(for s in $(services); do grep -o 'uri("[^"]*sbirds-lib[^"]*")' "$ROOT/$s/build.sbt" | head -1 | cut -d'"' -f2; done | sort -u)
+  fi
+  for uri in $uris; do
+    s=$(for x in $(services); do { [ -n "${SBIRDS_LIB:-}" ] || grep -q "uri(\"$uri\")" "$ROOT/$x/build.sbt"; } && { echo "$x"; break; }; done)
+    echo "== lib を先にコンパイルする（$uri を ${s} から）"
+    (cd "$ROOT/$s" && sbt -batch -no-colors "{$uri}root/compile" > "$LOGDIR/prebuild-lib.log" 2>&1) || {
+      grep -E '\[error\]' "$LOGDIR/prebuild-lib.log" | head -20; echo "lib のコンパイルに失敗しました（ログ: ${LOGDIR}/prebuild-lib.log）"; return 1; }
+  done
+}
+
+# 1 つのリポジトリで sbt test を流し、結果を $LOGDIR/result-<名前> に「ok|NG 秒 件数」で残す（xargs から並べて呼ぶ）.
+test_one() {
+  local r=$1 log="$LOGDIR/test-$1.log" t=$(date +%s) st=ok n
+  (cd "$ROOT/$r" && sbt -batch -no-colors test > "$log" 2>&1) || st=NG
+  n=$(grep -oE 'Passed: Total [0-9]+' "$log" | awk '{s+=$3} END{print s+0}')
+  echo "$st $(( $(date +%s) - t )) $n" > "$LOGDIR/result-$r"
+  if [ $st = ok ]; then echo "$r: 成功（$n 件）"; else echo "$r: 失敗"; grep -E '\[error\]|==> X' "$log" | head -10 | sed "s#^#  #"; echo "  ログ: $log"; fi
+}
 
 # 各リポジトリで関数を実行し、失敗したものを最後に一覧する: run_all <関数> <対象の一覧>
 run_all() {
@@ -106,12 +136,27 @@ case "$cmd" in
   fmt) f() { sbt -batch -no-colors scalafmtAll scalafmtSbt >/dev/null && echo ok; }; run_all f $(repos) ;;
   fmt-check) f() { sbt -batch -no-colors scalafmtCheckAll scalafmtSbtCheck 2>&1 | grep -E '\[(warn|error)\]' | head -20; [ "${PIPESTATUS[0]}" -eq 0 ]; }; run_all f $(repos) ;;
   test)
-    f() {
-      local log="$LOGDIR/test-$1.log"
-      if sbt -batch -no-colors test > "$log" 2>&1; then grep -E 'Passed: Total|Tests: succeeded' "$log" | tail -3; else grep -E '\[error\]|==> X' "$log" | head -20; echo "ログ: $log"; return 1; fi
-    }
     LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/sbirds-test.XXXXXX")
-    run_all f $(repos) ;;
+    # 各サービスは sbirds-lib をソースで参照し、同じ target（SBIRDS_LIB の手元、またはタグごとの
+    # ~/.sbt/1.0/staging）にコンパイルする. 並べて流すと、ほかの sbt が作り直している途中の空の target を読んで
+    # 落ちることがあるので、先に lib を 1 回だけコンパイルし、各サービスでは読むだけにする.
+    export LOGDIR ROOT
+    export -f test_one
+    started=$(date +%s)
+    # lib 自身のテストは、lib を作り直すので先に 1 本で流す
+    if repos | tr ' ' '\n' | grep -qx sbirds-lib; then test_one sbirds-lib; fi
+    prebuild_lib || exit 1
+    services | xargs -P "${JOBS:-2}" -I{} bash -c 'test_one "$@"' _ {}
+    echo
+    ng=()
+    for r in $(repos); do
+      read -r st sec n < "$LOGDIR/result-$r" 2>/dev/null || { st=中断; sec=-; n=-; }
+      printf '%-12s %-4s %4s 秒 %s 件\n' "$r" "$st" "$sec" "$n"
+      [ "$st" = ok ] || ng+=("$r")
+    done
+    echo "全体 $(( $(date +%s) - started )) 秒（同時に ${JOBS:-2} 本. ログ: ${LOGDIR}）"
+    if [ ${#ng[@]} -gt 0 ]; then echo "失敗: ${ng[*]}"; exit 1; fi
+    echo "すべて成功" ;;
   sync-scripts)
     for r in $(services); do
       for s in $SHARED_SCRIPTS; do cp "$LIB/scripts/$s" "$ROOT/$r/scripts/$s"; done
