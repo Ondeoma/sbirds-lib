@@ -303,4 +303,26 @@ class HttpPartsSpec extends CatsEffectSuite {
       Some("default-src 'none'")
     )
   }
+
+  test("imageStream: Content-Type・Content-Length・nosniff・1 日のキャッシュ. CSP は渡したときだけ") {
+    val png = Array[Byte](0x89.toByte, 'P', 'N', 'G', 13, 10, 26, 10, 0)
+    def h(r: Response[IO], k: String) = r.headers.get(org.typelevel.ci.CIString(k)).map(_.head.value)
+    val r = HttpParts.imageStream("image/svg+xml", fs2.Stream.emits(png), png.length.toLong)
+    assertEquals(h(r, "Content-Type"), Some("image/png"))
+    assertEquals(h(r, "Content-Length"), Some(png.length.toString))
+    assertEquals(h(r, "X-Content-Type-Options"), Some("nosniff"))
+    assertEquals(h(r, "Cache-Control"), Some("private, max-age=86400"))
+    assertEquals(h(r, "Content-Security-Policy"), None)
+    val p = HttpParts.imageStream(
+      "image/webp",
+      fs2.Stream.emits(png),
+      png.length.toLong,
+      cache = "public, max-age=86400",
+      csp = Some("default-src 'none'")
+    )
+    assertEquals(h(p, "Content-Type"), Some("image/webp"))
+    assertEquals(h(p, "Cache-Control"), Some("public, max-age=86400"))
+    assertEquals(h(p, "Content-Security-Policy"), Some("default-src 'none'"))
+    p.body.compile.toVector.map(b => assertEquals(b, png.toVector))
+  }
 }

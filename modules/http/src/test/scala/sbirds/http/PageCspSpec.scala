@@ -15,6 +15,20 @@ class PageCspSpec extends CatsEffectSuite {
   private val hash = Spa.inlineScriptHashes(html).mkString
   private val sso = SecurityHeaders.ssoOrigin.fold("")(" " + _)
 
+  test("scriptOnlyCsp: default-src を持たず、base の後ろに script-src だけを付ける") {
+    assertEquals(
+      Spa.scriptOnlyCsp(
+        html,
+        "frame-ancestors 'self'; base-uri 'self'; object-src 'none'",
+        List("https://office.example.com"),
+        Some("https://rum.example.com")
+      ),
+      s"frame-ancestors 'self'; base-uri 'self'; object-src 'none'; script-src 'self' $hash https://office.example.com " +
+        "https://rum.example.com"
+    )
+    assertEquals(Spa.scriptOnlyCsp(html, "base-uri 'self'"), s"base-uri 'self'; script-src 'self' $hash")
+  }
+
   test("pageCsp: 既定（frame-ancestors の後ろに form-action）") {
     assertEquals(
       Spa.pageCsp(html, Some("https://rum.example.com"), Some("http://localhost:9100")),

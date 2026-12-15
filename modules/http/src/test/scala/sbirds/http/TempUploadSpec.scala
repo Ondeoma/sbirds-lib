@@ -51,4 +51,26 @@ class TempUploadSpec extends CatsEffectSuite {
     assertEquals(TempUpload.fileName(None, "x"), "x")
     assertEquals(TempUpload.fileName(Some("あ" * 300)).length, 200)
   }
+
+  test("imageType: 先頭のバイトで画像の種類を決める（画像でない・ファイルが無ければ None）") {
+    val png = Array(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0).map(_.toByte)
+    def kind(data: Array[Byte]) =
+      TempUpload.receive(fs2.Stream.emits(data).covary[IO], 100)((p, _, _) => TempUpload.imageType(p))
+    for {
+      a <- kind(png)
+      b <- kind("<svg/>".getBytes("UTF-8"))
+      c <- TempUpload.imageType(fs2.io.file.Path("/nonexistent/sbirds-image"))
+    } yield {
+      assertEquals(a, Right(Some("image/png")))
+      assertEquals(b, Right(None))
+      assertEquals(c, None)
+    }
+  }
+
+  test("imageMediaType: 保存した種類が PNG・JPEG・GIF・WebP 以外・読めなければ PNG") {
+    assertEquals(HttpParts.imageMediaType("image/webp"), MediaType.unsafeParse("image/webp"))
+    assertEquals(HttpParts.imageMediaType("IMAGE/JPEG").subType, "jpeg")
+    assertEquals(HttpParts.imageMediaType("image/svg+xml"), MediaType.image.png)
+    assertEquals(HttpParts.imageMediaType("???"), MediaType.image.png)
+  }
 }

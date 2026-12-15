@@ -5,7 +5,7 @@ import fs2.Stream
 import fs2.io.file.{Files, Path}
 import org.http4s.*
 import org.http4s.headers.`Content-Type`
-import sbirds.shared.{ErrorCode, LibErrorCode}
+import sbirds.shared.{ErrorCode, ImageType, LibErrorCode}
 
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -56,6 +56,16 @@ object TempUpload {
         )
       }
     }
+
+  /**
+   * ファイルの画像の種類（先頭の 16 バイトで決める. 送られた Content-Type は信じない）.
+   * ファイルが無い・PNG・JPEG・GIF・WebP 以外は None（[[ImageType.detect]]）.
+   */
+  def imageType(path: Path): IO[Option[String]] =
+    Files[IO].isRegularFile(path).ifM(
+      Files[IO].readRange(path, 64, 0, 16).compile.to(Array).map(ImageType.detect),
+      IO.pure(None)
+    )
 
   /** [[receive]] の、上限を超えたら tooLarge を返す版（f の結果も Either）. */
   def receiveOr[E, A](body: Stream[IO, Byte], max: Long)(tooLarge: => E)(

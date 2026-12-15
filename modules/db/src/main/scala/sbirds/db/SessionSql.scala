@@ -15,14 +15,12 @@ import java.util.UUID
  * コードに書いた定数だけを渡す. 識別子の形でなければ作るときに失敗する）.
  *
  * セッションの表は、トークンのハッシュ（bytea）・利用者の ID・期限・ログインしたときの項目（`LoginResult.sessionClaims`）を持つ.
- * 項目は `coalesce(claims, oldClaims)` で読む（v0.5.28 の移し替えの間に、古い版が id_token に書いたものも読む）.
  *
  * @param sessions     セッションの表
  * @param hash         トークンのハッシュの列
  * @param user         利用者の ID の列
  * @param expires      期限の列
  * @param claims       ログインしたときの項目の列
- * @param oldClaims    前の版が項目を書いた列（無ければ None）
  * @param loginStates  ログインの途中の状態の表（state・verifier・nonce・return_to・created_at）
  * @param stateMinutes ログインの途中の状態を使える分数
  * @param keepMinutes  ログインの途中の状態を purge で消すまでの分数
@@ -32,12 +30,11 @@ final case class SessionSql(sessions: String = "session",
                             user: String = "user_id",
                             expires: String = "expires_at",
                             claims: String = "sso_claims",
-                            oldClaims: Option[String] = Some("id_token"),
                             loginStates: String = "login_state",
                             stateMinutes: Int = 15,
                             keepMinutes: Int = 60) {
 
-  (List(sessions, hash, user, expires, claims, loginStates) ++ oldClaims).foreach(SessionSql.ident)
+  List(sessions, hash, user, expires, claims, loginStates).foreach(SessionSql.ident)
   require(stateMinutes > 0 && keepMinutes > 0, "分数は正の数にしてください")
 
   private def c(n: String): Fragment = Fragment.const(n)
@@ -84,10 +81,10 @@ final case class SessionSql(sessions: String = "session",
   /** ログインしたときの項目（OIDC でログインしたとき. `AppNames.fromStored` で読む）. */
   def claimsOf(tokenHash: Array[Byte]): ConnectionIO[Option[String]] = claimsQuery(tokenHash).option.map(_.flatten)
 
-  private[db] def claimsQuery(tokenHash: Array[Byte]): Query0[Option[String]] = {
-    val col = c(oldClaims.fold(claims)(o => s"coalesce($claims, $o)"))
-    (fr"select" ++ col ++ fr"from" ++ c(sessions) ++ fr"where" ++ c(hash) ++ fr"= $tokenHash").query[Option[String]]
-  }
+  private[db] def claimsQuery(tokenHash: Array[Byte]): Query0[Option[String]] =
+    (fr"select" ++ c(claims) ++ fr"from" ++ c(sessions) ++ fr"where" ++ c(hash) ++ fr"= $tokenHash").query[Option[
+      String
+    ]]
 
   /** セッションを消す（消した数）. */
   def delete(tokenHash: Array[Byte]): ConnectionIO[Int] =

@@ -2,7 +2,7 @@ package sbirds.http
 
 import cats.effect.IO
 import org.http4s.*
-import org.http4s.headers.{`Content-Type`, Authorization, Location}
+import org.http4s.headers.{`Content-Length`, `Content-Type`, Authorization, Location}
 
 /** 要求・応答の小さな部品（*Routes の外でも使えるもの）. */
 object HttpParts {
@@ -59,6 +59,30 @@ object HttpParts {
       "X-Content-Type-Options" -> "nosniff",
       "Content-Security-Policy" -> "default-src 'none'"
     )
+
+  /**
+   * 保存した画像を Stream のまま返す応答（BlobStore から読んだものなど）. Content-Type は [[imageMediaType]]、
+   * Content-Length は size、nosniff を付ける. cache は Cache-Control（既定は 1 日. 共有のキャッシュに置かせるなら
+   * "public, max-age=86400"）、csp があれば Content-Security-Policy（"default-src 'none'" など）も付ける.
+   */
+  def imageStream(contentType: String,
+                  body: fs2.Stream[IO, Byte],
+                  size: Long,
+                  cache: String = "private, max-age=86400",
+                  csp: Option[String] = None): Response[IO] = {
+    val r = Response[IO](Status.Ok).withEntity(Entity.stream(body, Some(size))).putHeaders(
+      `Content-Type`(imageMediaType(contentType)),
+      `Content-Length`.unsafeFromLong(size),
+      "X-Content-Type-Options" -> "nosniff",
+      "Cache-Control" -> cache
+    )
+    csp.fold(r)(v => r.putHeaders("Content-Security-Policy" -> v))
+  }
+
+  /** 保存した画像を返すときの種類（PNG・JPEG・GIF・WebP〈ImageType.Raster〉以外・読めない値は PNG として返す）. */
+  def imageMediaType(contentType: String): MediaType =
+    MediaType.parse(contentType).toOption.filter(m => sbirds.shared.ImageType.Raster(s"${m.mainType}/${m.subType}"))
+      .getOrElse(MediaType.image.png)
 
   /**
    * Content-Disposition の値（RFC 6266）. 名前は filename* に RFC 5987 の UTF-8 で入れ、filename* を読まない相手向けに

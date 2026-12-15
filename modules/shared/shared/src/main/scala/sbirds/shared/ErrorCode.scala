@@ -63,6 +63,8 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case LinkStoredMismatch
     extends LibErrorCode("SBL-1009", 409, "保存していた連携のトークンが、連携先では別の利用者のものだったため、失効させて消しました")
   case LinkCheckFailed extends LibErrorCode("SBL-9701", 500, "保存した連携のトークンの持ち主を確かめられませんでした")
+  case ServerTlsInvalid
+    extends LibErrorCode("SBL-9801", 500, "TLS の待ち受けの設定（HTTP_TLS_CERT_FILE・HTTP_TLS_KEY_FILE など）が正しくないため、起動できません")
 }
 
 /**

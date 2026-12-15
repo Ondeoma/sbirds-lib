@@ -87,6 +87,14 @@ trait RouteHelpers extends Http4sDsl[IO] {
       else sbirds.shared.ImageType.detect(data).fold(err(unsupported))(f(_, data))
     }
 
+  /**
+   * 上げたファイル（[[withUpload]]）の画像の種類を f に渡す. 送られた Content-Type が PNG・JPEG・GIF・WebP でない、
+   * または中身（先頭のバイト. [[TempUpload.imageType]]）がそのどれでもなければ invalid の応答.
+   */
+  protected def uploadedImage(up: Upload, invalid: ErrorCode)(f: String => IO[Response[IO]]): IO[Response[IO]] =
+    if !sbirds.shared.ImageType.Raster(up.contentType) then err(invalid)
+    else TempUpload.imageType(up.path).flatMap(_.fold(err(invalid))(f))
+
   /** 保存した画像（種類, 中身）の応答（HttpParts.image）. 無ければ notFound の応答. */
   protected def imageOr(found: Option[(String, Array[Byte])], notFound: ErrorCode): IO[Response[IO]] =
     found.fold(err(notFound))((ct, data) => IO.pure(HttpParts.image(ct, data)))

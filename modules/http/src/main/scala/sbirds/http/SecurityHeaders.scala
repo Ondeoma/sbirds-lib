@@ -68,4 +68,14 @@ object SecurityHeaders {
     ).flatten ++ p.extra
     r.putHeaders(all.filterNot((k, _) => has(k)).map(h => Header.ToRaw.keyValuesToRaw(h))*)
   }
+
+  /**
+   * 先頭のパスの区切りが prefix（既定は api. /api/…）の応答に Cache-Control: no-store を付ける
+   * （トークン・シークレットの値などを返す API を、ブラウザ・中継のキャッシュに残さない）.
+   */
+  def noStore(app: HttpRoutes[IO], prefix: String = "api"): HttpRoutes[IO] = cats.data.Kleisli { req =>
+    val hit = req.pathInfo.segments.headOption.exists(_.decoded() == prefix)
+    if hit then app(req).map(_.putHeaders(org.http4s.headers.`Cache-Control`(CacheDirective.`no-store`)))
+    else app(req)
+  }
 }

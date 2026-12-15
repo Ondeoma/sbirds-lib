@@ -21,20 +21,13 @@ class SessionSqlSpec extends munit.FunSuite {
 
   test("表・列の名前に識別子でないものは渡せない") {
     intercept[IllegalArgumentException](SessionSql(sessions = "session; drop table x"))
-    intercept[IllegalArgumentException](SessionSql(oldClaims = Some("a b")))
+    intercept[IllegalArgumentException](SessionSql(claims = "a b"))
     intercept[IllegalArgumentException](SessionSql(stateMinutes = 0))
     intercept[IllegalArgumentException](SessionSql().create(h, UUID.randomUUID(), now, None, List("x y" -> fr0"1")))
   }
 
-  test("SQL: 読み取りは coalesce(sso_claims, id_token). 前の列が無ければ sso_claims だけ") {
-    assertEquals(
-      oneLine(SessionSql().claimsQuery(h).sql),
-      "select coalesce(sso_claims, id_token) from session where token_hash = ?"
-    )
-    assertEquals(
-      oneLine(SessionSql(oldClaims = None).claimsQuery(h).sql),
-      "select sso_claims from session where token_hash = ?"
-    )
+  test("SQL: 読み取りは sso_claims だけ（v0.5.31 で id_token の列を消した）") {
+    assertEquals(oneLine(SessionSql().claimsQuery(h).sql), "select sso_claims from session where token_hash = ?")
   }
 
   private def withXa(body: Transactor[IO] => Unit): Unit = {
@@ -55,7 +48,7 @@ class SessionSqlSpec extends munit.FunSuite {
     try {
       (sql"""create table app_user (id uuid primary key, name text not null, disabled boolean not null default false)""".update.run *>
         sql"""create table session (token_hash bytea primary key, user_id uuid not null references app_user(id),
-               expires_at timestamptz not null, sso_claims text, id_token text, ip text,
+               expires_at timestamptz not null, sso_claims text, ip text,
                created_at timestamptz not null default now())""".update.run *>
         sql"""create table login_state (state text primary key, verifier text not null, nonce text not null,
                return_to text not null, created_at timestamptz not null default now())""".update.run)
@@ -76,7 +69,6 @@ class SessionSqlSpec extends munit.FunSuite {
         _ <- s.create(Array[Byte](1), a, later, Some("{}"), List("ip" -> fr0"${"192.0.2.1"}"))
         _ <- s.create(Array[Byte](2), b, later, None)
         _ <- s.create(Array[Byte](3), a, Instant.now().minusSeconds(10), None)
-        _ <- sql"update session set id_token = 'old' where token_hash = ${Array[Byte](2)}".update.run
         ip <- sql"select ip from session where token_hash = ${Array[Byte](1)}".query[Option[String]].unique
         id1 <- s.userId(Array[Byte](1), Instant.now())
         id3 <- s.userId(Array[Byte](3), Instant.now())
@@ -101,7 +93,7 @@ class SessionSqlSpec extends munit.FunSuite {
           None,
           Some("B"),
           Some("{}"),
-          Some("old"),
+          None,
           2,
           1,
           1

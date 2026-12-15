@@ -208,6 +208,18 @@ object Spa {
     ) ++ (if formActionLast then List(frame, form) else List(form, frame))).mkString("; ")
   }
 
+  /**
+   * スクリプトだけを縛る画面の CSP（default-src を持たない. 別のサイトの iframe・通信・プレビューを縛らずに、
+   * スクリプトの読み込み元だけを絞るときに使う）. base（frame-ancestors・base-uri など）の後ろに
+   * script-src（自分のサイト・index.html に直接書いたもの〈ハッシュ〉・scripts・rum の順）を付ける.
+   *
+   * @param base    script-src の前に置くディレクティブ（"frame-ancestors 'self'; base-uri 'self'" のように ; で区切ってもよい）
+   * @param scripts script-src に足すオリジン（埋め込む別のサーバーの api.js など）
+   * @param rum     skorimako のブラウザの観測（RUM）のオリジン（`RumRoutes.origin`）
+   */
+  def scriptOnlyCsp(indexHtml: String, base: String, scripts: List[String] = Nil, rum: Option[String] = None): String =
+    s"$base; ${("script-src 'self'" :: inlineScriptHashes(indexHtml) ++ scripts ++ rum.toList).mkString(" ")}"
+
   /** URL のオリジン（scheme://host:port. 読めなければ None）. */
   def origin(url: String): Option[String] =
     scala.util.Try(java.net.URI.create(url)).toOption

@@ -20,6 +20,54 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.31（セッションの id_token の列を消す・チャットの本文などを lib にまとめる）
+
+API の形が変わる（各サービスで直す）。v0.5.28 の「次の版で消す」の続き。
+
+- `SessionSql` の `oldClaims` を消した。`claimsOf` は `sso_claims` だけを読む（`coalesce(sso_claims, id_token)` をやめた）。
+  セッションの表に `id_token` の列が残っていると、その値はもう読まない（下の移し替えで移してから消す）。
+- `AppNames.fromStored` は、前の版の ID トークン（JWT）の値もそのまま読める（害がないので残す）。
+- 各サービスの移し替え（Flyway）の例。入れ替えの間に古い版が `id_token` に書いたセッションを、v0.5.28 と同じ形で
+  `sso_claims` が空の行にだけ移し（読めない値は捨てる）、列を消す:
+  ```sql
+  do $$
+  declare r record; p jsonb;
+  begin
+    for r in select token_hash, id_token from session where id_token is not null and sso_claims is null loop
+      begin
+        p := convert_from(decode(rpad(translate(split_part(r.id_token, '.', 2), '-_', '+/'),
+               ((length(split_part(r.id_token, '.', 2)) + 3) / 4) * 4, '='), 'base64'), 'UTF8')::jsonb;
+        update session set sso_claims = jsonb_strip_nulls(jsonb_build_object(
+          'iss', p->'iss', 'aud', p->'aud', 'sub', p->'sub', 'sbirds_apps', p->'sbirds_apps', 'sbirds_app', p->'sbirds_app',
+          'sbirds_logos', p->'sbirds_logos', 'sbirds_app_logo', p->'sbirds_app_logo'))::text
+        where token_hash = r.token_hash;
+      exception when others then
+        null;
+      end;
+    end loop;
+  end $$;
+  alter table session drop column id_token;
+  ```
+  v0.5.28 の移し替えで `auth_time` も写したサービスは、ここでも同じく写す。
+- 反映: 古い版（v0.5.30 まで）は `id_token` の列を読む・書くので、列を消した後は動かない。各サービスの全台をまとめて入れ替え、
+  古い版を先に止めてから新しい版を起動する（複数台を順に入れ替えない）。
+
+足した API:
+
+- `sbirds.links.ChatPayloads`: Slack・Mattermost の本文（リンクの書式. `|` と `>` は全角にする）と Teams の Adaptive Card を作る。
+- `SecurityHeaders.noStore(app, prefix = "api")`: `/api` の応答に no-store を付ける。
+- testkit の `DbSuite.xaResource`: トランザクターから自分の fixture を組むときに使う（`xaFixture` もこれを使う）。
+- `TempUpload.imageType(path)`: 一時ファイルの画像の種類を先頭の 16 バイトで決める（`ImageType.detect`. ファイルが無い・画像でなければ None）。
+- `HttpParts.imageMediaType(contentType)`: 保存した画像を返すときの Content-Type（`ImageType.Raster` 以外・読めない値は PNG）。
+- `HttpParts.imageStream(contentType, body, size, cache, csp)`: 保存した画像を Stream のまま返す（`imageMediaType`・Content-Length・nosniff. キャッシュは既定 1 日〈`private, max-age=86400`〉、CSP は渡したときだけ. `image` は配列・CSP・immutable のキャッシュ）。
+- `Spa.scriptOnlyCsp(indexHtml, base, scripts, rum)`: スクリプトだけを縛る画面の CSP（default-src を持たない. base の後ろに script-src〈自分のサイト・ハッシュ・scripts・rum〉を付ける）。
+- `RouteHelpers.uploadedImage(up, invalid)(f)`: `withUpload` で受け取った画像の種類（送られた種類と中身の両方を確かめる）を f に渡す。違えば invalid。
+- testkit の `DbSuite.dbFixtures`・`withDbFixture(name, fixture)`: `xaResource` から組んだ自分の環境をスイートの fixture にし、それを使うテストを書く（DB が無ければ飛ばす）。
+- testkit の `DbSuite.migrateRecreating(c)`: マイグレーションが適用済みの内容と食い違ったら、テスト用の DB（名前が `_test` で終わるもの）に限って作り直す（`migrate` の上書きに使う）。
+- `sbirds.http.ServerTls`（`import sbirds.http.ServerTls.buildWithTls` して、Ember のサーバーの `.build` を `.buildWithTls` にする）:
+  環境変数 `HTTP_TLS_CERT_FILE`・`HTTP_TLS_KEY_FILE` があれば TLS で待ち受ける（無ければ `.build` と同じ平文）。下の「TLS で待ち受ける」。
+  使う側の Main は 1 行だけ直す（入れていないサービスは、環境変数を渡しても平文のまま）。
+
 ### v0.5.30（再認証・監査ログ・テストの土台を lib にまとめる）
 
 足した API（今の API の形は変えていない）。
@@ -164,7 +212,7 @@ API の形が変わる（各サービスで直す）。
   end $$;
   ```
   読むときは `select coalesce(sso_claims, id_token) …`（入れ替えの間に古い版が id_token に書いたセッションも、`AppNames.fromStored` で読める）。
-  次の版で、残った id_token を同じ SQL で移してから `alter table session drop column id_token;` を足し、読み取りを sso_claims だけに戻す。
+  次の版で、残った id_token を同じ SQL で移してから `alter table session drop column id_token;` を足し、読み取りを sso_claims だけに戻す（v0.5.31 で済み）。
 
 ### v0.5.27（移す前の挙動を保つための切り替えを消す）
 
@@ -255,7 +303,7 @@ API の形が変わる（呼ぶ所を直す必要がある）。
 |---|---|---|
 | `sharedJVM` / `sharedJS` | `sbirds.shared` | 日時（Timestamp）、エラーの応答（ErrorDto）、エラーコード（ErrorCode・AppError・LibErrorCode）、戻り先のパスの確認（SafePath）、WebRTC の ICE サーバー（`IceServer`） |
 | `observe` | `sbirds.observe` | OpenTelemetry（ログ・メトリクス・トレース）、コード付きのログ（`Log.report`） |
-| `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`）、IdP からの利用者の変更の受け口（`UserEventRoutes`）と 1 日 1 回の照らし合わせ（`UserReconciler`） |
+| `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、TLS の待ち受け（`ServerTls`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`）、IdP からの利用者の変更の受け口（`UserEventRoutes`）と 1 日 1 回の照らし合わせ（`UserReconciler`） |
 | `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`）、監査ログ（`AuditLog`・`AuditLogStore`） |
 | `net` | `sbirds.net` | SSRF 対策: アドレスの判定表（`NetAddress`）、宛先の確認と、確かめた IP にそのままつなぐクライアント・ソケット（`NetGuard`） |
 | `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す。`status` で使えなくなった人の照らし合わせ）、利用者の変更の知らせの確かめ（`UserEvents`）とサービスの処理（`UserEventHandler`）、トークンの入口への POST（`OAuthToken`） |
@@ -423,6 +471,27 @@ ScanningBlobStore.check(ClamdScanner(cfg), cfg.onFail, path, "名前") // BlobSt
 
 - `BIND_HOST` があればその値（IP アドレスかホスト名。それ以外は Left）。
 - 無ければ、開発用のログインのときは `127.0.0.1`（外から届かないように）、それ以外は `0.0.0.0`（`Env.Loopback`・`Env.AnyHost`）。
+
+### TLS で待ち受ける（`sbirds.http.ServerTls`）
+
+入口（traefik）→ アプリ・ノードどうし（`NODE_URL`）の通信を TLS にするときに使う（sbirds-deploy の `internal_tls.app`）。
+
+```scala
+import sbirds.http.ServerTls.buildWithTls
+EmberServerBuilder.default[IO].withHost(cfg.bindHost).withPort(...).withHttpApp(httpApp).buildWithTls   // .build の代わり
+```
+
+| 環境変数 | 意味 |
+|---|---|
+| `HTTP_TLS_CERT_FILE`・`HTTP_TLS_KEY_FILE` | 証明書（PEM。鎖でもよい）と秘密鍵（PEM の PKCS#8 か PKCS#1 の RSA）のファイル。両方とも無ければ平文。片方だけ・読めないときは SBL-9801 をログに出して起動しない |
+| `HTTP_TLS_HOST` | TLS で待ち受けるアドレス（無ければ `BIND_HOST`） |
+| `HTTP_PLAIN_HOST` | TLS のとき、同じポートで平文でも待ち受けるアドレス（`127.0.0.1` など。同じ機械の中のヘルスチェック・管理の API 用）。無ければ平文では待ち受けない |
+
+- TLS 1.3・1.2 だけ、暗号は前方秘匿性のある AEAD だけ。証明書は起動のときに読む（入れ替えたら起動し直す）。
+- `HTTP_TLS_HOST` と `HTTP_PLAIN_HOST` は重ならないアドレスにする（`0.0.0.0` と `127.0.0.1` は同じポートで重なる。VM の IP と `127.0.0.1` にする）。
+- 外へつなぐ HTTP のクライアント（Ember・JDK）は JVM の信頼（`cacerts`）で相手を確かめる。内部の CA は OS の信頼に入れる
+  （Ubuntu の JDK は `update-ca-certificates` が `/etc/ssl/certs/java/cacerts` を作り直す）。lib では信頼を足さない。
+  JDK の `cacerts` が OS の信頼と別のもの（コンテナのイメージの JDK など）は、`-Djavax.net.ssl.trustStore` で、内部の CA を足した truststore を渡す。
 
 ### 画面の配信とヘルスチェック（`Spa`・`Health`）
 
