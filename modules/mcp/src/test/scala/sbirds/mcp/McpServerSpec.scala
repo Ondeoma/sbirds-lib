@@ -248,4 +248,41 @@ class McpServerSpec extends CatsEffectSuite {
       assertEquals(McpCaller.path("api", "a b", "c/d").renderString, "/api/a%20b/c%2Fd")
     }
   }
+
+  test("OAuth で使わせるとき: 401 にリソースのメタデータの場所を付け、メタデータを出す") {
+    val oauth = McpServer.OAuthResource(
+      "https://svc.example.test/mcp",
+      "https://auth.example.test/",
+      List("svc:read", "svc:write")
+    )
+    val app = McpServer.routes(host(_.copy(oauth = Some(oauth)))).orNotFound
+    for {
+      r <- app.run(Request[IO](Method.POST, uri"/mcp").withEntity(Json.obj()))
+      m1 <- app.run(Request[IO](Method.GET, uri"/.well-known/oauth-protected-resource/mcp"))
+      m2 <- app.run(Request[IO](Method.GET, uri"/.well-known/oauth-protected-resource"))
+      j <- m1.as[Json]
+      none <-
+        McpServer.routes(host()).orNotFound.run(Request[IO](Method.GET, uri"/.well-known/oauth-protected-resource"))
+      plain <- McpServer.routes(host()).orNotFound.run(Request[IO](Method.POST, uri"/mcp").withEntity(Json.obj()))
+    } yield {
+      assertEquals(r.status, Status.Unauthorized)
+      val www = r.headers.get(CIString("WWW-Authenticate")).map(_.head.value).getOrElse("")
+      assert(
+        www.contains("resource_metadata=\"https://svc.example.test/.well-known/oauth-protected-resource/mcp\""),
+        www
+      )
+      assertEquals((m1.status, m2.status), (Status.Ok, Status.Ok))
+      assertEquals(j.hcursor.get[String]("resource").toOption, Some("https://svc.example.test/mcp"))
+      assertEquals(
+        j.hcursor.get[List[String]]("authorization_servers").toOption,
+        Some(List("https://auth.example.test"))
+      )
+      assertEquals(j.hcursor.get[List[String]]("scopes_supported").toOption, Some(List("svc:read", "svc:write")))
+      // OAuth を使わないサービスは、これまでどおり（メタデータは無く、401 に場所を付けない）
+      assertEquals(none.status, Status.NotFound)
+      assert(
+        !plain.headers.get(CIString("WWW-Authenticate")).map(_.head.value).getOrElse("").contains("resource_metadata")
+      )
+    }
+  }
 }

@@ -52,6 +52,7 @@ object McpServer {
    * @param hideDenied      tools/list に、そのキーで使えないツールを載せない.
    * @param failure         ツールが例外で失敗したときに返す文（例外の中身は入れない）.
    * @param parallelReads   バッチが変更するツールを含まないとき、並行して処理する数（1 なら順に）.
+   * @param oauth           OAuth で使わせるとき（Claude Code など）: リソースのメタデータ（RFC 9728）を出し、401 で場所を知らせる.
    */
   final case class Settings(name: String,
                             toolFailed: ErrorCode,
@@ -63,7 +64,32 @@ object McpServer {
                             hideDenied: Boolean = true,
                             failure: ErrorCode => String = c => s"内部エラー（${c.code}）",
                             parallelReads: Int = 1,
-                            versions: List[String] = Versions)
+                            versions: List[String] = Versions,
+                            oauth: Option[OAuthResource] = None)
+
+  /**
+   * OAuth で守られたリソースとしての MCP（RFC 9728）.
+   *
+   * @param resource            この MCP の URL（例: https://skea.example.com/mcp. IdP のアプリの「MCP のリソースの URL」と同じ値）
+   * @param authorizationServer 認可サーバー（IdP〈sruru〉の issuer）
+   * @param scopes              出せるスコープ（例: skea:read・skea:write. IdP のアプリのスラッグ）
+   */
+  final case class OAuthResource(resource: String, authorizationServer: String, scopes: List[String] = Nil) {
+
+    /** リソースのメタデータの URL（リソースの URL のパスを /.well-known/oauth-protected-resource の後ろに付ける. RFC 9728 3.1）. */
+    def metadataUrl: String = {
+      val u = java.net.URI.create(resource)
+      val port = if u.getPort == -1 then "" else s":${u.getPort}"
+      s"${u.getScheme}://${u.getHost}$port/.well-known/oauth-protected-resource${Option(u.getRawPath).getOrElse("").stripSuffix("/")}"
+    }
+
+    def metadata: Json = Json.obj(
+      "resource" -> resource.stripSuffix("/").asJson,
+      "authorization_servers" -> List(authorizationServer.stripSuffix("/")).asJson,
+      "scopes_supported" -> scopes.asJson,
+      "bearer_methods_supported" -> List("header").asJson
+    )
+  }
 
   /** サービスごとの部分. S はキーの持ち主（AuthSession・Principal）、C はツールに渡す文脈. */
   trait Host[S, C] {
@@ -119,12 +145,22 @@ object McpServer {
   private object dsl extends Http4sDsl[IO]
   import dsl.*
 
-  /** POST /mcp（JSON-RPC）と、GET・DELETE /mcp（405）. */
+  /**
+   * POST /mcp（JSON-RPC）と、GET・DELETE /mcp（405）. Settings.oauth があれば、リソースのメタデータ
+   * （/.well-known/oauth-protected-resource と、その後ろに /mcp を付けたもの）も出す.
+   */
   def routes[S, C](host: Host[S, C]): HttpRoutes[IO] = {
     val server = new McpServer(host)
+    val oauth = host.settings.oauth
     HttpRoutes.of[IO] {
       case req @ POST -> Root / "mcp" => server.post(req)
       case (GET | DELETE) -> Root / "mcp" => MethodNotAllowed(Allow(Method.POST))
+      case GET -> ".well-known" /: "oauth-protected-resource" /: rest
+          if oauth.isDefined && (rest.isEmpty || rest == Uri.Path.unsafeFromString("mcp")) =>
+        Ok(oauth.get.metadata).map(_.putHeaders(
+          "Cache-Control" -> "public, max-age=300",
+          "Access-Control-Allow-Origin" -> "*"
+        ))
     }
   }
 }
@@ -136,8 +172,13 @@ final class McpServer[S, C](host: McpServer.Host[S, C]) {
   private val settings = host.settings
   private val byName = host.tools.map(t => t.name -> t).toMap
 
+  /** 401. OAuth で使わせるときは、リソースのメタデータの場所（resource_metadata. RFC 9728 5.1）を付ける. */
   private def unauthorized: IO[Response[IO]] =
-    host.unauthorized.map(_.putHeaders(headers.`WWW-Authenticate`(Challenge("Bearer", settings.name))))
+    host.unauthorized.map(_.putHeaders(headers.`WWW-Authenticate`(Challenge(
+      "Bearer",
+      settings.name,
+      settings.oauth.fold(Map.empty[String, String])(o => Map("resource_metadata" -> o.metadataUrl))
+    ))))
 
   def post(req: Request[IO]): IO[Response[IO]] =
     req.headers.get[Authorization] match {

@@ -20,6 +20,16 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.36（MCP を sruru の OAuth で使う）
+
+- `sbirds.auth.McpAccessTokens`・`McpGrant`: sruru が resource（RFC 8707）を指定されて出した MCP 用のアクセストークン（at+jwt）を確かめる
+  （署名・iss・aud〈この MCP の URL〉・期限・スコープ「スラッグ:read/write」. HS 系・none は通さない）。
+- `SessionAuthBase` に `mcpTokens`・`findOAuth` を足した（既定は None で、これまでと同じ）。渡すと、Bearer が JWT の形のときに確かめて
+  `findOAuth` で持ち主を引く。MCP のツールが同じ Authorization で REST を呼ぶので、REST でも通る。
+- `McpServer.Settings.oauth`（`OAuthResource`）: 渡すと `/.well-known/oauth-protected-resource`（と `…/mcp`）を出し、`/mcp` の 401 に
+  `resource_metadata` を付ける（Claude のコネクタ・Claude Code が認可の入口を見つける）。渡さなければこれまでと同じ。
+- 組み込み方と sruru の設定は `docs/mcp-oauth.md`。
+
 ### v0.5.35（数のない未読の印・プッシュ通知の数）
 
 - `Badge.set(n, dot)`: `dot = true` で数が 0 のとき、数のない印を出す（題名に「(•) 」、タブのアイコンに小さな赤い丸、アプリのアイコンは `setAppBadge()`）。

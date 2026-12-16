@@ -1,6 +1,7 @@
 package sbirds.http
 
 import cats.effect.IO
+import cats.syntax.all.*
 import org.http4s.*
 import org.typelevel.ci.CIString
 import sbirds.auth.Crypto
@@ -53,8 +54,24 @@ abstract class SessionAuthBase[P](protected val cookie: SessionCookie,
   /** 要求の API キー（Bearer 以外の渡し方も受けるときは上書きする）. */
   protected def keyOf(req: Request[IO]): Option[String] = bearer(req)
 
+  /**
+   * IdP（sruru）が MCP 用に出したアクセストークン（JWT）を確かめるもの. 渡すと、Bearer が JWT の形のときに確かめて findOAuth で持ち主を引く
+   * （Claude Code などが OAuth で MCP を使うとき. MCP のツールが REST を呼ぶときも同じトークンが来る）. None なら JWT は受け付けない.
+   */
+  protected def mcpTokens: Option[sbirds.auth.McpAccessTokens] = None
+
+  /** MCP 用のアクセストークンの持ち主（IdP の sub で利用者を引く. 書けるかは grant.canWrite）. 居ない・止めた利用者なら None. */
+  protected def findOAuth(grant: sbirds.auth.McpGrant, req: Request[IO]): IO[Option[P]] = IO.pure(None)
+
   /** 誰の要求か（ログインしていない・キーやセッションが正しくなければ None）. */
   def fromRequest(req: Request[IO]): IO[Option[P]] =
+    (mcpTokens, HttpParts.bearer(req).map(_.trim).filter(sbirds.auth.McpAccessTokens.looksLike)) match {
+      case (Some(v), Some(jwt)) =>
+        v.verify(jwt, Instant.now()).flatMap(_.flatTraverse(findOAuth(_, req)))
+      case _ => fromKeyOrCookie(req)
+    }
+
+  private def fromKeyOrCookie(req: Request[IO]): IO[Option[P]] =
     keyOf(req) match {
       case Some(t) if looksLike(t) => findKey(Crypto.sha256(t), req, Instant.now())
       case Some(_) => IO.pure(None)

@@ -12,7 +12,7 @@ import scala.concurrent.duration.*
 /** SessionAuthBase: Bearer と Cookie の振り分け・アプリの名前・取り消し. */
 class SessionAuthBaseSpec extends CatsEffectSuite {
 
-  private final class Auth(strict: Boolean, deleted: Ref[IO, List[String]])
+  private class Auth(strict: Boolean, deleted: Ref[IO, List[String]])
     extends SessionAuthBase[String](new SessionCookie("sid", false, 1.hour), _.startsWith("key_"), strict) {
     private def hex(h: Array[Byte]) = h.map("%02x".format(_)).mkString
     protected def findKey(hash: Array[Byte], req: Request[IO], now: Instant) =
@@ -57,5 +57,44 @@ class SessionAuthBaseSpec extends CatsEffectSuite {
       assert(n2.nonEmpty, n2)
       assertEquals(del.size, 2) // revoke と drop（Cookie の無い drop は何もしない）
     }
+  }
+
+  test("MCP のアクセストークン（JWT）: 確かめられれば findOAuth で持ち主を引く. 確かめられなければ Cookie にも落とさない") {
+    val iss = "https://auth.example.test"
+    val res = "https://svc.example.test/mcp"
+    val key = sbirds.auth.Jose.generate(sbirds.auth.JwsAlg.RS256)
+    val now = Instant.now()
+    def jwt(aud: String): String = sbirds.auth.Jose.sign(
+      sbirds.auth.JwsAlg.RS256,
+      "k1",
+      key.getPrivate,
+      io.circe.Json.obj(
+        "iss" -> io.circe.Json.fromString(iss),
+        "sub" -> io.circe.Json.fromString("taro"),
+        "aud" -> io.circe.Json.fromString(aud),
+        "scope" -> io.circe.Json.fromString("svc:read svc:write"),
+        "exp" -> io.circe.Json.fromLong(now.getEpochSecond + 600)
+      ),
+      "at+jwt"
+    )
+    final class WithOAuth(d: Ref[IO, List[String]]) extends Auth(true, d) {
+      override protected def mcpTokens =
+        Some(new sbirds.auth.McpAccessTokens(
+          iss,
+          res,
+          t => IO.pure(sbirds.auth.Jose.verifyWith(t, key.getPublic).map(_ => ()))
+        ))
+      override protected def findOAuth(g: sbirds.auth.McpGrant, req: Request[IO]) =
+        IO.pure(Some(s"oauth:${g.sub}:${g.canWrite}"))
+    }
+    for {
+      d <- Ref.of[IO, List[String]](Nil)
+      a = new WithOAuth(d)
+      ok <- a.fromRequest(req(Some(jwt(res)), path = "/mcp"))
+      wrong <- a.fromRequest(req(Some(jwt("https://other.example.test/mcp")), Some("sess")))
+      key <- a.fromRequest(req(Some("key_ok")))
+      // 確かめるものを持たないサービスは、JWT を受け付けない
+      none <- new Auth(true, d).fromRequest(req(Some(jwt(res))))
+    } yield assertEquals((ok, wrong, key, none), (Some("oauth:taro:true"), None, Some("key:false"), None))
   }
 }
