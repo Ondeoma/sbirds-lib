@@ -65,6 +65,22 @@ final class PushStore(xa: Transactor[IO],
   def forUser(userId: UUID): IO[List[Subscription]] =
     tx(sql"select endpoint, p256dh, auth from push_subscription where user_id = $userId".query[Subscription].to[List])
 
+  /**
+   * 通知の個人設定の表（push_pref. 起動のときに作る. 各サービスのマイグレーションに書かなくてよいよう、lib が受け持つ.
+   * user_id はサービスのユーザーの ID. ユーザーの表の名前がサービスで違うので外部キーは付けない）.
+   */
+  def ensurePrefs: IO[Unit] =
+    tx(sql"create table if not exists push_pref (user_id uuid primary key, open_mode text not null)".update.run.void)
+
+  /** 通知をクリックしたときの開き方（PushOpen. 決めていなければ None）. */
+  def openMode(userId: UUID): IO[Option[String]] =
+    tx(sql"select open_mode from push_pref where user_id = $userId".query[String].option)
+
+  def setOpenMode(userId: UUID, mode: String): IO[Unit] = tx(
+    sql"""insert into push_pref (user_id, open_mode) values ($userId, $mode)
+          on conflict (user_id) do update set open_mode = excluded.open_mode""".update.run.void
+  )
+
   def count(userId: UUID): IO[Int] =
     tx(sql"select count(*) from push_subscription where user_id = $userId".query[Int].unique)
 

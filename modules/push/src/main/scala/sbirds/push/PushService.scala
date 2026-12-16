@@ -1,6 +1,7 @@
 package sbirds.push
 
 import cats.effect.*
+import cats.syntax.all.*
 import cats.effect.syntax.all.*
 import io.circe.Json
 import org.http4s.*
@@ -21,14 +22,21 @@ final class PushService(store: PushStore, http: Client[IO], keys: VapidKeys, sub
   def publicKey: String = keys.publicKey
 
   def send(userId: UUID, m: PushMessage): IO[Unit] =
-    Telemetry.span("push.send")(store.forUser(userId).flatMap(_.parTraverseN(PushService.Parallel)(s =>
-      // 1 台の失敗（壊れた鍵など）で、残りの端末への送信を止めない
-      deliver(s, m).handleErrorWith(e => Log.report(LibErrorCode.PushFailed, e.getClass.getSimpleName))
-    ).void)).handleErrorWith(e => Log.report(LibErrorCode.PushFailed, e.getClass.getSimpleName))
+    Telemetry.span("push.send")((store.forUser(userId), openMode(userId)).flatMapN((subs, open) =>
+      subs.parTraverseN(PushService.Parallel)(s =>
+        // 1 台の失敗（壊れた鍵など）で、残りの端末への送信を止めない
+        deliver(s, m, open).handleErrorWith(e => Log.report(LibErrorCode.PushFailed, e.getClass.getSimpleName))
+      ).void
+    )).handleErrorWith(e => Log.report(LibErrorCode.PushFailed, e.getClass.getSimpleName))
+
+  /** 本人の開き方の設定（読めなければ既定）. */
+  private def openMode(userId: UUID): IO[String] =
+    store.openMode(userId).map(_.filter(PushOpen.all).getOrElse(PushOpen.Default)).handleError(_ => PushOpen.Default)
 
   /** 本文（JSON）. 暗号化できる大きさ（UTF-8 で 3800 バイト）に収まるまで body を縮める. */
-  private def payload(m: PushMessage): Array[Byte] = {
+  private def payload(m: PushMessage, open: String): Array[Byte] = {
     def json(body: String) = Json.obj(
+      "open" -> Json.fromString(open),
       "title" -> Json.fromString(m.title.take(200)),
       "body" -> Json.fromString(body),
       "url" -> Json.fromString(m.url.take(1000)),
@@ -39,12 +47,12 @@ final class PushService(store: PushStore, http: Client[IO], keys: VapidKeys, sub
       .find(_.length <= WebPush.MaxPayload).getOrElse(json(""))
   }
 
-  private def deliver(s: Subscription, m: PushMessage): IO[Unit] =
+  private def deliver(s: Subscription, m: PushMessage, open: String): IO[Unit] =
     if !WebPush.allowedEndpoint(s.endpoint) then store.remove(s.endpoint)
     else {
       for {
         now <- IO.realTime.map(_.toSeconds)
-        body <- IO(WebPush.encrypt(s, payload(m)))
+        body <- IO(WebPush.encrypt(s, payload(m, open)))
         req = Request[IO](Method.POST, Uri.unsafeFromString(s.endpoint))
           .withEntity(body)
           .putHeaders(
@@ -75,7 +83,7 @@ object PushService {
   val Parallel: Int = 4
 
   def create(store: PushStore, http: Client[IO], publicUrl: String, service: String): IO[PushService] =
-    store.vapidKeys.map { k =>
+    (store.ensurePrefs *> store.vapidKeys).map { k =>
       val subject = sys.env.get("VAPID_SUBJECT").map(_.trim).filter(s =>
         s.startsWith("mailto:") || s.startsWith("https://")
       ).getOrElse(publicUrl)

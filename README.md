@@ -20,6 +20,19 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.37（通知を押したときの開き方・本文のカスタム絵文字）
+
+- 通知をクリックしたときの開き方を、個人設定で選べるようにした（`PushOpen`: `new` = 常に新しいタブ〈既定〉、`focus` = 開いている画面で切り替える）。
+  - `PushRoutes` に `GET`・`PUT /api/push/prefs`（`{"open": "new" | "focus"}`）を足した。値は表 `push_pref`（`PushService.create` が
+    `create table if not exists` で作る. 各サービスのマイグレーションは要らない）に人ごとに持つ。
+  - `PushService.send` は本人の設定をペイロードの `open` に入れる。`templates/sw.js` は `open` を見て開き方を変える
+    （`focus` のときは開いている画面に `sbirds-open` を送り、`Pwa.register` が受けて画面の中で切り替える. 答えが無ければ読み込み直す）。
+    `open` の無い通知（自前で送るもの・前の版）は新しいタブで開く。
+  - `parts.PushToggle`: 受け取っているときに「通知を押したとき: 新しいタブで開く／開いている画面で切り替える」を出す（クラス `push-open`）。
+  - 各サービスは lib の参照を上げ、`tools/sbirds sync-scripts` で `sw.js` を配る。
+- 本文（`.rich`）の `:name:` を、登録済みのカスタム絵文字なら画像にする（`CustomEmojis.renderIn`. `Rich.directive` が呼ぶ.
+  コード・リンク・入力欄の中と未登録の名前は文字のまま）。画像はクラス `cemoji` で、`ImageZoom` の対象にしない。
+
 ### v0.5.36（MCP を sruru の OAuth で使う）
 
 - `sbirds.auth.McpAccessTokens`・`McpGrant`: sruru が resource（RFC 8707）を指定されて出した MCP 用のアクセストークン（at+jwt）を確かめる
@@ -729,7 +742,7 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 | 部品 | 中身 |
 |---|---|
 | `parts.Modal` | モーダルの枠（`Props(onClose, wide, xwide, slot)`。背景のクリックか Esc で閉じる。クラスは `modal-bg`・`modal`・`modal wide`・`modal xwide`） |
-| `parts.PushToggle` | プッシュ通知のオン・オフ（`Pwa` を使う。クラスは `push-toggle`・`muted small`・`error small`） |
+| `parts.PushToggle` | プッシュ通知のオン・オフと、通知を押したときの開き方（`Pwa` を使う。クラスは `push-toggle`・`push-open`・`muted small`・`error small`） |
 | `parts.NotifyPrompt` | 通知を許可してもらう案内（`Props(prefs, text)`。押すと通知の許可とプッシュ通知の購読をまとめて行う（`Pwa.allowNotifications`）。まだ許可を聞いていないときと、プッシュ通知を受け取っていないときに出す。「今はしない」でこの端末では出さない。クラスは `notify-prompt`・`notify-prompt-text`・`primary small`・`ghost small`・`error small`） |
 | `LocalPrefs(service)` | この端末だけの設定（localStorage。`get(key, default)`・`set(key, value)`） |
 | `ThemeSwitch(prefs, options)` | 画面の色（`current`・`apply()`・`set(v)`・`options`。html の `data-theme` を付け外しする） |

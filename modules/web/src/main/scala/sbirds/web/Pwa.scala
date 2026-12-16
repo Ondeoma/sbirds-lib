@@ -28,6 +28,24 @@ object Pwa {
    */
   def register(): Unit = {
     Badge.sync()
+    // 通知を押したとき（開き方が focus）に sw.js から届く: 読み込み直さずに、画面の中でそのページへ切り替えて答える
+    if (supportsSw)
+      nav.serviceWorker.addEventListener(
+        "message",
+        (e: dom.MessageEvent) => {
+          val d = e.data.asInstanceOf[js.Dynamic]
+          val kind = if (js.isUndefined(d) || d == null) "" else String.valueOf(d.selectDynamic("type"))
+          if (kind == "sbirds-open") {
+            val path = String.valueOf(d.url)
+            if (path.startsWith("/") && !path.startsWith("//")) {
+              io.github.ondeoma.scalactive.components.ComponentManager.Router.go(path)
+              e.asInstanceOf[js.Dynamic].ports.asInstanceOf[js.Array[dom.MessagePort]].headOption.foreach(_.postMessage(
+                "ok"
+              ))
+            }
+          }
+        }
+      )
     if (supportsSw && (!isLocalDev || scala.util.Try(dom.window.localStorage.getItem("sw.dev")).toOption.contains("1")))
       dom.window.addEventListener(
         "load",
@@ -36,6 +54,16 @@ object Pwa {
         }
       )
   }
+
+  private object PrefsApi extends ApiBase
+
+  /** 通知をクリックしたときの開き方（"new" = 常に新しいタブ・"focus" = 開いている画面で切り替える. 個人設定. サーバーに保存）. */
+  def openMode(): Future[String] =
+    PrefsApi.get[io.circe.Json]("/api/push/prefs").map(_.hcursor.get[String]("open").getOrElse("new"))
+
+  def setOpenMode(mode: String): Future[String] =
+    PrefsApi.put[io.circe.Json]("/api/push/prefs", io.circe.Json.obj("open" -> io.circe.Json.fromString(mode)))
+      .map(_.hcursor.get[String]("open").getOrElse(mode))
 
   private val isIos = js.RegExp("iPhone|iPad|iPod").test(dom.window.navigator.userAgent)
   private def standalone: Boolean =

@@ -9,3 +9,16 @@ final case class PushMessage(title: String,
                              url: String,
                              tag: Option[String] = None,
                              badge: Option[Int] = None)
+
+/** 通知をクリックしたときの開き方（個人設定. 表 push_pref）. 既定は新しいタブ. */
+object PushOpen {
+
+  /** 常に新しいタブ（ウィンドウ）で開く. */
+  val NewTab = "new"
+
+  /** 開いている画面があれば、その中で切り替える（無ければ新しく開く）. */
+  val Focus = "focus"
+
+  val all: Set[String] = Set(NewTab, Focus)
+  val Default: String = NewTab
+}

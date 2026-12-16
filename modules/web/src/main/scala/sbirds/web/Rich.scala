@@ -26,6 +26,7 @@ object Rich {
     Highlight.highlightIn(el, lowlight, languages)
     LinkTitles.scan(el)
     ImageZoom.bind(el)
+    CustomEmojis.renderIn(el)
   })
 
 }

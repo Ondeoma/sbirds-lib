@@ -15,7 +15,7 @@ object ImageZoom {
 
   /** 拡大できる画像か（リンクの中・編集中のものは除く）. */
   private def zoomable(img: dom.HTMLImageElement): Boolean =
-    img.closest("a, [contenteditable=true]") == null && img.src.nonEmpty
+    img.closest("a, [contenteditable=true]") == null && img.src.nonEmpty && !img.classList.contains("cemoji")
 
   private def images(root: dom.Element): Seq[dom.HTMLImageElement] =
     root.querySelectorAll("img").toSeq.collect { case i: dom.HTMLImageElement if zoomable(i) => i }
