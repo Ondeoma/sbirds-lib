@@ -5,7 +5,10 @@ import io.circe.{Decoder, Json}
 import io.circe.parser.parse
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.headers.Authorization
+import org.http4s.headers.{`Content-Disposition`, `Content-Type`, Authorization}
+import org.http4s.multipart.{Multiparts, Part}
+
+import java.util.Base64
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -24,8 +27,22 @@ final class McpCaller(api: HttpRoutes[IO],
                       timeout: Option[FiniteDuration] = None,
                       build: (Method, Uri, Option[Json]) => Request[IO] = McpCaller.jsonRequest) {
 
-  def apply(method: Method, uri: Uri, body: Option[Json] = None): IO[Either[String, Json]] = {
-    val req = build(method, uri, body).putHeaders(auth).putHeaders(headers.map(Header.ToRaw.keyValuesToRaw)*)
+  def apply(method: Method, uri: Uri, body: Option[Json] = None): IO[Either[String, Json]] =
+    run(build(method, uri, body))
+
+  /**
+   * ファイルを multipart/form-data の field で POST する（ツールが base64 で受け取った添付を、REST の添付の受け取りに渡す.
+   * 大きさの上限・権限・監査は REST の側のまま）.
+   */
+  def upload(uri: Uri, file: McpCaller.FileData, field: String = "file"): IO[Either[String, Json]] =
+    Multiparts.forSync[IO].flatMap(mps =>
+      mps
+        .multipart(Vector(McpCaller.filePart(field, file)))
+        .flatMap(mp => run(Request[IO](Method.POST, uri).withEntity(mp).putHeaders(mp.headers)))
+    )
+
+  private def run(req0: Request[IO]): IO[Either[String, Json]] = {
+    val req = req0.putHeaders(auth).putHeaders(headers.map(Header.ToRaw.keyValuesToRaw)*)
     val run = api.run(req).value.flatMap {
       case None => IO.pure(Left("404 見つかりません"))
       case Some(r) =>
@@ -44,6 +61,60 @@ final class McpCaller(api: HttpRoutes[IO],
 }
 
 object McpCaller {
+
+  /**
+   * multipart のファイルの部分. 名前は filename*（RFC 5987 の UTF-8）で送る（filename にそのまま入れると、日本語の名前が ? に化ける）.
+   * filename には ASCII にした名前も入れる（filename* を読まない受け手向け）.
+   */
+  def filePart(field: String, file: FileData): Part[IO] = {
+    import org.typelevel.ci.*
+    val ascii = file.name.map(c => if c >= 0x20 && c < 0x7f && c != '"' && c != '\\' then c else '_')
+    Part[IO](
+      Headers(
+        `Content-Disposition`("form-data", Map(ci"name" -> field, ci"filename" -> ascii, ci"filename*" -> file.name)),
+        `Content-Type`(MediaType.parse(file.contentType).getOrElse(MediaType.application.`octet-stream`))
+      ),
+      Entity.strict(scodec.bits.ByteVector(file.bytes))
+    )
+  }
+
+  /** ツールで受け取ったファイル（名前・種類・中身）. */
+  final case class FileData(name: String, contentType: String, bytes: Array[Byte])
+
+  /** ツールでファイルを受け取るときの base64 の大きさの既定の上限（中身は Claude などの文脈を通るので、大きなファイルは向かない）. */
+  val DefaultMaxFileBytes: Int = 10 * 1024 * 1024
+
+  /** ファイルを受け取るツールのあるサービスの MCP の本文の上限（base64 で 4/3 倍になる分と、ほかの引数の分. McpServer.Settings.maxBodyBytes に渡す）. */
+  val MaxBodyBytesWithFiles: Long = DefaultMaxFileBytes.toLong * 4 / 3 + 1024L * 1024
+
+  /**
+   * ツールの引数のファイルを読む. data は base64（`data:<種類>;base64,…` の形でもよい. 改行・空白は無視）.
+   * 種類は contentType、無ければ data: の種類、それも無ければ application/octet-stream. 名前のパスの部分は除く.
+   * 読めない・空・maxBytes を超えるなら Left（デコードの前に長さで弾く）.
+   */
+  def fileData(name: String, data: String, contentType: Option[String] = None, maxBytes: Int = DefaultMaxFileBytes)
+    : Either[String, FileData] = {
+    val (dataType, b64) = data.trim match {
+      case d if d.startsWith("data:") && d.contains(",") =>
+        val (h, body) = d.splitAt(d.indexOf(','))
+        (Some(h.drop(5).takeWhile(_ != ';')).filter(_.nonEmpty), body.drop(1))
+      case d => (None, d)
+    }
+    val clean = b64.filterNot(_.isWhitespace)
+    val fileName = name.trim.split("[/\\\\]").lastOption.map(_.trim).filter(_.nonEmpty).getOrElse("file")
+    val ct = contentType.map(_.trim).filter(_.nonEmpty).orElse(dataType).getOrElse("application/octet-stream")
+    if clean.isEmpty then Left("ファイルの中身（base64）が空です")
+    else if clean.length.toLong * 3 / 4 > maxBytes + 2 then Left(s"ファイルが大きすぎます（上限 ${maxBytes / 1024 / 1024}MB）")
+    else
+      scala.util.Try(
+        Base64.getDecoder.decode(clean)
+      ).orElse(scala.util.Try(Base64.getUrlDecoder.decode(clean))).toOption match {
+        case None => Left("ファイルの中身を base64 として読めません")
+        case Some(bs) if bs.isEmpty => Left("ファイルの中身（base64）が空です")
+        case Some(bs) if bs.length > maxBytes => Left(s"ファイルが大きすぎます（上限 ${maxBytes / 1024 / 1024}MB）")
+        case Some(bs) => Right(FileData(fileName, ct, bs))
+      }
+  }
 
   def jsonRequest(method: Method, uri: Uri, body: Option[Json]): Request[IO] = {
     val req = Request[IO](method, uri)

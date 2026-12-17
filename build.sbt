@@ -32,6 +32,7 @@ lazy val shared = crossProject(JVMPlatform, JSPlatform)
   .crossType(CrossType.Full)
   .in(file("modules/shared"))
   .settings(name := "sbirds-shared")
+  .jvmSettings(commonTest)
   .settings(
     libraryDependencies ++= Seq(
       "io.circe" %%% "circe-core" % circeV,

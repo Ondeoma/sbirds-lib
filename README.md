@@ -20,6 +20,19 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.38（Markdown の読み取りの共通化・MCP のツールでファイルを受け取る）
+
+- `sbirds.shared.MarkdownParse`（sharedJVM）: Markdown を本文（Tiptap の JSON）にする読み取りを skiwi から移した。表（行末の空白も可）・区切り線・
+  入れ子のリスト・ToDo・取り消し線・URL の自動リンク・画像だけの行などを読む。`blocks(md, mermaid, inline)`・`doc(md, mermaid, inline)`。
+  - `mermaid = false`（既定）では「```mermaid」を言語 mermaid のコードにする（図のノードがあるサービスだけ true）。
+  - `inline` で行内の読み方を差し替えられる（stui は Slack の `<URL|文字>` を読む自前のものを渡す）。
+  - skea・stui の `RichText.fromMarkdown` と skiwi は、これを使うように変えた（表が段落のまま保存されていた不具合の直し）。
+- `McpCaller.fileData`・`McpCaller.upload`: ツールが base64（`data:` の形も可）で受け取ったファイルを読み、REST の添付の受け取りに
+  multipart/form-data で渡す（権限・上限・監査は REST のまま）。名前は `filename*`（RFC 5987 の UTF-8）でも送る。
+  ファイルを受け取るツールのあるサービスは `McpServer.Settings.maxBodyBytes = Some(McpCaller.MaxBodyBytesWithFiles)` にする（既定の 1MB では足りない）。
+- `TempUpload.multipart`: 部分の名前は `filename*` があればそれを読む（`TempUpload.partFileName`. http4s の `Part.filename` は読まない）。
+  ブラウザから届く `filename` の扱いは変わらない。
+
 ### v0.5.37（通知を押したときの開き方・本文のカスタム絵文字）
 
 - 通知をクリックしたときの開き方を、個人設定で選べるようにした（`PushOpen`: `new` = 常に新しいタブ〈既定〉、`focus` = 開いている画面で切り替える）。

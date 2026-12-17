@@ -4,7 +4,9 @@ import cats.effect.*
 import fs2.Stream
 import fs2.io.file.{Files, Path}
 import org.http4s.*
-import org.http4s.headers.`Content-Type`
+import org.http4s.headers.{`Content-Disposition`, `Content-Type`}
+import org.http4s.multipart.Part
+import org.typelevel.ci.*
 import sbirds.shared.{ErrorCode, ImageType, LibErrorCode}
 
 import java.security.MessageDigest
@@ -84,12 +86,20 @@ object TempUpload {
           mp.parts.find(_.name.contains(field)) match {
             case None => IO.pure(Left(Failure.Missing))
             case Some(part) =>
-              val up = Upload(fileName(part.filename), contentType(part.contentType), _, _)
+              val up = Upload(fileName(partFileName(part)), contentType(part.contentType), _, _)
               receive(part.body, maxBytes)((tmp, size, _) => f(up(tmp, size))).map(_.left.map(Failure.TooLarge(_)))
           }
         case _ => IO.pure(Left(Failure.NotMultipart))
       }
     )
+
+  /**
+   * 部分のファイル名. filename*（RFC 5987 の UTF-8. MCP のツールからの添付など）があればそれ、無ければ filename
+   * （http4s の Part.filename は filename* を読まない）.
+   */
+  def partFileName(part: Part[IO]): Option[String] =
+    part.headers.get[`Content-Disposition`].flatMap(_.parameters.get(ci"filename*")).filter(_.trim.nonEmpty)
+      .orElse(part.filename)
 
   /**
    * 保存・表示に使うファイル名（前後の空白を除き、パスの区切り・制御文字〈NUL・改行など〉・文字の向きを変える文字を _ にして 200 文字まで.
