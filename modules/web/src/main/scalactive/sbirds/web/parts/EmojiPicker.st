@@ -1,9 +1,10 @@
 <script lang="scala">
-import sbirds.web.{CustomEmojiItem, CustomEmojis, Dialog, Dom, EmojiSearch, Toasts}
+import sbirds.web.{CustomEmojiItem, CustomEmojis, Dialog, Dom, EmojiSearch, RecentEmojis, Toasts}
 import org.scalajs.dom
 
 // リアクションの絵文字を選ぶ（分類ごと・カスタム絵文字）. カスタム絵文字はここで登録できる（/api/emoji）.
 // 上の欄で、日本語・英語の名前で探せる（EmojiSearch. カスタム絵文字は登録した名前で）.
+// 選んだものは「最近」のタブに出る（RecentEmojis. この端末に、人ごとに覚える）.
 // categories は（分類の名前, 絵文字）. down なら下に、right なら右にそろえて開く.
 case class Props(onPick: String => Unit,
                  onClose: Unit => Unit,
@@ -14,8 +15,11 @@ case class Props(onPick: String => Unit,
 case class State(act: ActionState, tab: RV[String], q: RV[String] = RV(""), adding: RV[Boolean] = RV(false), name: RV[String] = RV(""),
                  input: ElementRef[dom.HTMLInputElement] = ElementRef(), root: ElementRef[dom.HTMLElement] = ElementRef())
 
-// 最初は 1 つ目の分類（よく使う）を開く
-def initState(props: Props) = State(useAction(), RV(props.categories.headOption.map(_._1).getOrElse(Custom)))
+// 最初は「最近」（使ったものがあれば）か、1 つ目の分類（よく使う）を開く
+def initState(props: Props) = {
+  RecentEmojis.load()
+  State(useAction(), RV(if (RecentEmojis.list.v.nonEmpty) Recent else props.categories.headOption.map(_._1).getOrElse(Custom)))
+}
 
 def mounted(s: State): Unit = {
   CustomEmojis.load()
@@ -44,13 +48,27 @@ def fit(el: dom.HTMLElement): Unit = {
 }
 
 val Custom = "カスタム"
-def tabs(props: Props): List[String] = props.categories.map(_._1) :+ Custom
+val Recent = "最近"
+def tabs(props: Props) = RecentEmojis.list.mapC(r => (if (r.nonEmpty) List(Recent) else Nil) ++ props.categories.map(_._1) :+ Custom)
 def tabClass(s: State, t: String) = s.tab.mapC(x => if (x == t) "tab active" else "tab")
 def emojis(s: State, props: Props) = s.tab.mapC(t => props.categories.find(_._1 == t).map(_._2).getOrElse(Nil))
 def customs(s: State) = CustomEmojis.custom
 def isCustom(s: State) = s.tab.mapC(_ == Custom)
 def searching(s: State) = s.q.mapC(_.trim.nonEmpty)
-def showTab(s: State) = computed { s.q.v.trim.isEmpty && s.tab.v != Custom }
+def showTab(s: State) = computed { s.q.v.trim.isEmpty && s.tab.v != Custom && s.tab.v != Recent }
+def showRecentTab(s: State) = computed { s.q.v.trim.isEmpty && s.tab.v == Recent }
+
+/** 最近使ったもの（削除されたカスタム絵文字は出さない）. カスタム絵文字は画像の URL も. */
+def recents = computed {
+  val cs = CustomEmojis.custom.v.map(c => c.name -> c.url).toMap
+  RecentEmojis.list.v.flatMap { e =>
+    if (e.length > 2 && e.startsWith(":") && e.endsWith(":")) cs.get(e.drop(1).dropRight(1)).map(u => (e, Some(u)))
+    else Some((e, None))
+  }
+}
+
+/** 選ぶ（「最近」に覚えてから渡す）. */
+def choose(props: Props, e: String): Unit = { RecentEmojis.use(e); props.onPick(e) }
 def showCustomTab(s: State) = computed { s.q.v.trim.isEmpty && s.tab.v == Custom }
 def found(s: State, props: Props) = s.q.mapC(q => EmojiSearch.search(q, props.categories.flatMap(_._2)))
 def foundCustoms(s: State) = computed { val q = EmojiSearch.normalize(s.q.v.trim); if (q.isEmpty) Nil else CustomEmojis.custom.v.filter(_.name.contains(q)) }
@@ -65,7 +83,7 @@ def escape(s: State, props: Props, e: dom.Event): Unit = {
 
 /** Enter で、いちばん上に出ているものを選ぶ. */
 def pickFirst(s: State, props: Props): Unit =
-  foundCustoms(s).v.headOption.map(c => ":" + c.name + ":").orElse(found(s, props).v.headOption).foreach(props.onPick)
+  foundCustoms(s).v.headOption.map(c => ":" + c.name + ":").orElse(found(s, props).v.headOption).foreach(choose(props, _))
 
 def upload(s: State, e: dom.Event): Unit = {
   val name = s.name.v.trim.toLowerCase
@@ -93,13 +111,17 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
       <button v-for="t in tabs(props)" type="button" :class="tabClass(s, t)" @click="s.tab := t">{{ t }}</button>
     </div>
     <div v-if="searching(s)" class="grid">
-      <button v-for="c in foundCustoms(s)" :key="c.name" type="button" class="em" :title='":" + c.name + ":"' @click='props.onPick(":" + c.name + ":")'>
+      <button v-for="c in foundCustoms(s)" :key="c.name" type="button" class="em" :title='":" + c.name + ":"' @click='choose(props, ":" + c.name + ":")'>
         <img :src="c.url" alt="" class="cemoji"></button>
-      <button v-for="e in found(s, props)" type="button" class="em" :title="title(e)" @click="props.onPick(e)">{{ e }}</button>
+      <button v-for="e in found(s, props)" type="button" class="em" :title="title(e)" @click="choose(props, e)">{{ e }}</button>
     </div>
     <p v-if="nothing(s, props)" class="muted small none">見つかりません（漢字の名前は漢字で探してください。例: 笑顔）</p>
+    <div v-if="showRecentTab(s)" class="grid">
+      <button v-for="r in recents" :key="r._1" type="button" class="em" :title='r._2.fold(title(r._1))(_ => r._1)' @click="choose(props, r._1)">
+        <img v-if="r._2.isDefined" :src='r._2.getOrElse("")' alt="" class="cemoji"><template v-else>{{ r._1 }}</template></button>
+    </div>
     <div v-if="showTab(s)" class="grid">
-      <button v-for="e in emojis(s, props)" type="button" class="em" :title="title(e)" @click="props.onPick(e)">{{ e }}</button>
+      <button v-for="e in emojis(s, props)" type="button" class="em" :title="title(e)" @click="choose(props, e)">{{ e }}</button>
     </div>
     <div v-if="showCustomTab(s)" class="custom">
       <div class="row"><span class="grow"></span>
@@ -111,7 +133,7 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
       </div>
       <div class="grid">
         <span v-for="c in customs(s)" :key="c.name" class="cwrap">
-          <button type="button" class="em" :title='":" + c.name + ":（" + c.createdBy.getOrElse("") + "）"' @click='props.onPick(":" + c.name + ":")'>
+          <button type="button" class="em" :title='":" + c.name + ":（" + c.createdBy.getOrElse("") + "）"' @click='choose(props, ":" + c.name + ":")'>
             <img :src="c.url" alt="" class="cemoji"></button>
           <button type="button" class="del" title="削除" @click="remove(s, c)">×</button>
         </span>

@@ -20,6 +20,13 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.39（絵文字の「最近」）
+
+- `parts/EmojiPicker.st`: 先頭に「最近」のタブを足した。選んだ絵文字（カスタム絵文字は `:名前:`）を `RecentEmojis` が新しい順に 24 個まで覚え、
+  使ったものがあれば開いたときに「最近」を出す（無ければ今までどおり 1 つ目の分類）。削除したカスタム絵文字は出さない。
+  - 覚える所はその端末の localStorage で、鍵は `sbirds.recentEmojis.<Observe.setUser の ID>`（人ごと. origin が違うのでサービスごとにも分かれる）。
+  - `Observe.userId` を足した。`Observe.setUser` を呼んでいないサービスでは、端末に 1 つの扱いになる。
+
 ### v0.5.38（Markdown の読み取りの共通化・MCP のツールでファイルを受け取る）
 
 - `sbirds.shared.MarkdownParse`（sharedJVM）: Markdown を本文（Tiptap の JSON）にする読み取りを skiwi から移した。表（行末の空白も可）・区切り線・

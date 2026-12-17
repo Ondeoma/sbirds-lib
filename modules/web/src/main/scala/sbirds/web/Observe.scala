@@ -14,6 +14,9 @@ import scala.scalajs.js
 object Observe {
 
   private var user: Option[String] = None
+
+  /** ログインした人の ID（setUser の値. 最近使った絵文字など、端末に人ごとに覚えるものの鍵）. */
+  def userId: Option[String] = user
   private var enabled = true
   private var deferred = false
   private var loaded = false
