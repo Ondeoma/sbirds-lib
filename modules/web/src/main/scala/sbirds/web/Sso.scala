@@ -23,12 +23,16 @@ final case class SsoAccount(sub: String,
 
 private final case class SsoAccounts(active: Option[String], accounts: List[SsoAccount]) derives Decoder
 
+/** sruru のポータルに出るアプリ（ヘッダーのアプリの切り替え. parts/AppSwitcher）. URL は開く先、アイコンは sruru の URL. */
+final case class SsoApp(slug: String, name: String, iconUrl: Option[String], launchUrl: Option[String]) derives Decoder
+
 /**
  * sruru で使用中のアカウントに合わせる・アカウントを切り替える.
  *  - AppNames.set（/api/me の appNames）で呼ばれ、sruru の /api/sso/accounts に問い合わせる.
  *    sruru で使用中のアカウントが、このサービスでログインしているアカウントと違えば、そのアカウントで入り直す（/auth/login?login_hint=）.
  *  - 画面に戻ってきたとき（別のタブで sruru のアカウントを切り替えた後など）にも確かめる.
  *  - ヘッダーのメニュー（parts/AccountSwitcher）で、ほかのアカウントへの切り替え・アカウントの追加をする.
+ *  - ヘッダーのアプリの切り替え（parts/AppSwitcher）に、sruru のポータルと同じアプリの一覧（/api/sso/apps）を出す.
  *  - ゲストでも開ける画面では、ログインしていないときに signInIfActive で sruru のアカウントを確かめて入る.
  * ID トークンに iss・aud・sub が無い（開発用のログイン・API キー）ときは何もしない.
  */
@@ -40,6 +44,12 @@ object Sso {
   private var info: Option[(String, String, String)] = None // (iss, aud, sub)
   private var last: Double = 0
   private var listening = false
+
+  /** sruru のポータルに出るアプリ（使用中のアカウントが使えるもの. ポータルで並べ替えた順）. */
+  val apps: RV[List[SsoApp]] = RV(Nil)
+
+  /** sruru のポータルの URL（sruru のアカウントを確かめられないときは None）. */
+  def portalUrl: Option[String] = info.map(_._1.stripSuffix("/") + "/")
 
   /** 自分以外の、このサービスを使えるアカウント. */
   def others: CRV[List[SsoAccount]] = accounts.mapC(_.filter(a => a.allowed && !info.exists(_._3 == a.sub)))
@@ -66,6 +76,7 @@ object Sso {
         accounts := r.accounts
         r.active.filter(_ != sub).foreach(follow)
       }
+      fetchJson[List[SsoApp]](iss, "/api/sso/apps?client_id=" + encodeURIComponent(aud))(apps := _)
     }
   }
 
@@ -77,14 +88,19 @@ object Sso {
   def signInIfActive(iss: String, aud: String): Unit =
     fetchAccounts(iss, aud)(_.active.foreach(follow))
 
-  private def fetchAccounts(iss: String, aud: String)(f: SsoAccounts => Unit): Unit = {
+  private def fetchAccounts(iss: String, aud: String)(f: SsoAccounts => Unit): Unit =
+    fetchJson[SsoAccounts](iss, "/api/sso/accounts?client_id=" + encodeURIComponent(aud))(f)
+
+  /** sruru の API を、sruru の Cookie を付けて読む（読めなければ何もしない. sruru が古く API が無いときも）. */
+  private def fetchJson[A: Decoder](iss: String, path: String)(f: A => Unit): Unit = {
     val i = new dom.RequestInit {}
     i.method = dom.HttpMethod.GET
     i.credentials = dom.RequestCredentials.include
-    val url = iss.stripSuffix("/") + "/api/sso/accounts?client_id=" + encodeURIComponent(aud)
-    dom.fetch(url, i).toFuture.flatMap(r => r.text().toFuture.map(t => if (r.ok) Some(t) else None))
+    dom.fetch(iss.stripSuffix("/") + path, i).toFuture.flatMap(r =>
+      r.text().toFuture.map(t => if (r.ok) Some(t) else None)
+    )
       .recover(_ => None)
-      .foreach(_.flatMap(t => io.circe.parser.decode[SsoAccounts](t).toOption).foreach(f))
+      .foreach(_.flatMap(t => io.circe.parser.decode[A](t).toOption).foreach(f))
   }
 
   /** sruru で使用中のアカウントで入り直す（同じアカウントへは 1 分に 1 回まで. 入れないときに繰り返さないため）. */

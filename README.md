@@ -396,7 +396,7 @@ API の形が変わる（呼ぶ所を直す必要がある）。
 | `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
 | `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ（`DevIdp`）と、テスト用の偽の IdP（`FakeIdp`） |
 | `testkit` | `sbirds.testkit` | テスト用の部品（Test のスコープだけで使う）: DB を使うテストの土台（`DbSuite`） |
-| `web`（Scala.js） | `sbirds.web` | PWA・観測（RUM）・モーダル・ルートの補助・アプリの表示名（`AppNames`）、sruru で使用中のアカウントに合わせる・切り替える（`Sso`）、この端末の設定と画面の色（`LocalPrefs`・`ThemeSwitch`）、日時の表示（`Dates`）、`.st` の部品（`sbirds.web.parts`: `Modal`・`PushToggle`・`AccountSwitcher`（ユーザーのメニューに置くアカウントの切り替え）・`Combo`・`DialogHost`・`ToastHost`・`UserPicker` など） |
+| `web`（Scala.js） | `sbirds.web` | PWA・観測（RUM）・モーダル・ルートの補助・アプリの表示名（`AppNames`）、sruru で使用中のアカウントに合わせる・切り替える（`Sso`）、この端末の設定と画面の色（`LocalPrefs`・`ThemeSwitch`）、日時の表示（`Dates`）、`.st` の部品（`sbirds.web.parts`: `Modal`・`PushToggle`・`AccountSwitcher`（ユーザーのメニューに置くアカウントの切り替え）・`AppSwitcher`（ヘッダーに置くアプリの切り替え. sruru のポータルと同じ一覧を `/api/sso/apps` から読む）・`Combo`・`DialogHost`・`ToastHost`・`UserPicker` など） |
 
 ## 共通の部品の使い方
 

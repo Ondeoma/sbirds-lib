@@ -86,6 +86,9 @@ object AppNames {
 
   def selfName: String = selfOf(names.v)
 
+  /** このサービスの slug（init で決めたもの. 例: "skea"）. */
+  def slug: String = service
+
   /** このサービス自身のロゴの URL（なければ default. 例: logo("/logo.svg")）. */
   def logo(default: String): CRV[String] =
     names.mapC(m => selfLogo(m).getOrElse(default))
