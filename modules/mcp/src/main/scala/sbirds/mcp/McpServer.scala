@@ -135,6 +135,10 @@ object McpServer {
       "isError" -> r.isLeft.asJson
     )
 
+  /** 画像・ファイルを含む結果（McpTool.contents）. 失敗は toolResult と同じ形. */
+  def contentsResult(r: Either[String, List[Json]]): Json =
+    r.fold(e => toolResult(Left(e)), cs => Json.obj("content" -> cs.asJson, "isError" -> false.asJson))
+
   val ParseError = -32700
   val InvalidRequest = -32600
   val MethodNotFound = -32601
@@ -252,9 +256,17 @@ final class McpServer[S, C](host: McpServer.Host[S, C]) {
                   case None =>
                     val args = params.downField("arguments").focus.filter(_.isObject).getOrElse(Json.obj()).hcursor
                     // 例外の中身（SQL や内部のパスを含み得る）は返さず、コード付きでログに出す
-                    IO.defer(t.run(ctx, args)).handleErrorWith(e =>
-                      Log.report(settings.toolFailed, s"$name: $e", e).as(Left(settings.failure(settings.toolFailed)))
-                    ).map(r => Some(ok(id, toolResult(r))))
+                    val res: IO[Json] = t.content match {
+                      case Some(f) => IO.defer(f(ctx, args)).map(contentsResult)
+                      case None => IO.defer(t.run(ctx, args)).map(toolResult)
+                    }
+                    res.handleErrorWith(e =>
+                      Log.report(
+                        settings.toolFailed,
+                        s"$name: $e",
+                        e
+                      ).as(toolResult(Left(settings.failure(settings.toolFailed))))
+                    ).map(r => Some(ok(id, r)))
                 }
             }
           case "resources/list" => IO.pure(Some(ok(id, Json.obj("resources" -> Json.arr()))))

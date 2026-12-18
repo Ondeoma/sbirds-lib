@@ -41,6 +41,36 @@ final class McpCaller(api: HttpRoutes[IO],
         .flatMap(mp => run(Request[IO](Method.POST, uri).withEntity(mp).putHeaders(mp.headers)))
     )
 
+  /**
+   * ファイルを GET で読む（添付の配信など）. 名前は Content-Disposition の filename*・filename、無ければ URL の最後の部分.
+   * maxBytes を超えるものは読まずに Left. 失敗は apply と同じ「404 見つかりません」などの文.
+   */
+  def download(uri: Uri,
+               maxBytes: Long = McpCaller.DefaultMaxFileBytes.toLong): IO[Either[String, McpCaller.FileData]] = {
+    val req = build(Method.GET, uri, None).putHeaders(auth).putHeaders(headers.map(Header.ToRaw.keyValuesToRaw)*)
+    val run = api.run(req).value.flatMap {
+      case None => IO.pure(Left("404 見つかりません"))
+      case Some(r) if !r.status.isSuccess =>
+        r.bodyText.compile.string.map { s =>
+          val j = parse(s).toOption
+          Left(s"${r.status.code} ${j.flatMap(_.hcursor.get[String]("error").toOption).getOrElse(r.status.reason)}")
+        }
+      case Some(r) if r.contentLength.exists(_ > maxBytes) =>
+        IO.pure(Left(s"ファイルが大きすぎます（上限 ${maxBytes / 1024 / 1024}MB）"))
+      case Some(r) =>
+        r.body.take(maxBytes + 1).compile.to(Array).map { bs =>
+          if bs.length > maxBytes then Left(s"ファイルが大きすぎます（上限 ${maxBytes / 1024 / 1024}MB）")
+          else {
+            val ct = r.headers.get[`Content-Type`].fold("application/octet-stream")(t =>
+              s"${t.mediaType.mainType}/${t.mediaType.subType}"
+            )
+            Right(McpCaller.FileData(McpCaller.fileName(r, uri), ct, bs))
+          }
+        }
+    }
+    timeout.fold(run)(t => run.timeoutTo(t, IO.pure(Left("時間内に応答がありませんでした"))))
+  }
+
   private def run(req0: Request[IO]): IO[Either[String, Json]] = {
     val req = req0.putHeaders(auth).putHeaders(headers.map(Header.ToRaw.keyValuesToRaw)*)
     val run = api.run(req).value.flatMap {
@@ -76,6 +106,18 @@ object McpCaller {
       ),
       Entity.strict(scodec.bits.ByteVector(file.bytes))
     )
+  }
+
+  /** 応答のファイルの名前（Content-Disposition の filename*（UTF-8）・filename. 無ければ URL の最後の部分）. */
+  def fileName(r: Response[IO], uri: Uri): String = {
+    val cd = r.headers.get(org.typelevel.ci.CIString("Content-Disposition")).map(_.head.value).getOrElse("")
+    val star = "(?i)filename\\*\\s*=\\s*UTF-8''([^;]+)".r.findFirstMatchIn(cd).flatMap(m =>
+      scala.util.Try(java.net.URLDecoder.decode(m.group(1).trim.replace("+", "%2B"), "UTF-8")).toOption
+    )
+    val plain = "(?i)filename\\s*=\\s*\"([^\"]*)\"".r.findFirstMatchIn(cd).map(_.group(1))
+    star.orElse(plain).filter(_.trim.nonEmpty)
+      .orElse(uri.path.segments.lastOption.map(_.decoded()))
+      .getOrElse("file")
   }
 
   /** ツールで受け取ったファイル（名前・種類・中身）. */

@@ -393,7 +393,7 @@ API の形が変わる（呼ぶ所を直す必要がある）。
 | `mail` | `sbirds.mail` | SMTP でのメールの送信。`MailContent`（段落・ボタン・コード・注意書き・見出し・変更の前後（長い値は行の差分）・引用）から、文字の本文と HTML の両方を作る。`Mail.thread` で同じスレッドにまとめる |
 | `storage` | `sbirds.storage` | S3 互換のオブジェクトストレージ（`BlobStore`・`S3BlobStore`。範囲を指定した読み出し・ファイルへの書き出し・接頭辞での削除・トレースのスパンつき）・保存の前のウイルスチェック（`ScanningBlobStore`・`ClamdScanner`） |
 | `links` | `sbirds.links` | 兄弟のサービスとの OAuth 連携（トークンの保存 `IntegrationTokenStore`・許可の画面への URL・コードとの交換・失効・トークンでの呼び出し `LinkClient`）、連携の入口 `LinkRoutes`、リンク先の名前 `LinkTitles`、stui への投稿（DM・チャンネル・受信 Webhook `StuiClient`）、署名（HMAC-SHA256）付きの Webhook の送信（`Webhook`）、自分で持ったトークンでの呼び出し `RemoteJson` |
-| `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`） |
+| `mcp` | `sbirds.mcp` | MCP のサーバーの枠: JSON-RPC の振り分け（`McpServer`）、ツールの定義（`McpTool`・`McpSchema`）、REST API の内部呼び出し（`McpCaller`. 添付を読む `download`）、画像・ファイルを返す結果（`McpTool.contents`・`McpContent`. 大きな画像は縮める） |
 | `devidp` | `sbirds.devidp` | 開発用の OIDC プロバイダ（`DevIdp`）と、テスト用の偽の IdP（`FakeIdp`） |
 | `testkit` | `sbirds.testkit` | テスト用の部品（Test のスコープだけで使う）: DB を使うテストの土台（`DbSuite`） |
 | `web`（Scala.js） | `sbirds.web` | PWA・観測（RUM）・モーダル・ルートの補助・アプリの表示名（`AppNames`）、sruru で使用中のアカウントに合わせる・切り替える（`Sso`）、この端末の設定と画面の色（`LocalPrefs`・`ThemeSwitch`）、日時の表示（`Dates`）、`.st` の部品（`sbirds.web.parts`: `Modal`・`PushToggle`・`AccountSwitcher`（ユーザーのメニューに置くアカウントの切り替え）・`AppSwitcher`（ヘッダーに置くアプリの切り替え. sruru のポータルと同じ一覧を `/api/sso/apps` から読む）・`Combo`・`DialogHost`・`ToastHost`・`UserPicker` など） |

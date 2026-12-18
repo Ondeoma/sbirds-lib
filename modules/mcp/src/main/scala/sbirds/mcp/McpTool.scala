@@ -22,7 +22,9 @@ final case class McpTool[C](name: String,
                             readOnly: Boolean,
                             destructive: Boolean = false,
                             openWorld: Boolean = false,
-                            scope: String = "")(val run: (C, ACursor) => McpTool.Result) {
+                            scope: String = "",
+                            content: Option[(C, ACursor) => McpTool.Contents] =
+                              None)(val run: (C, ACursor) => McpTool.Result) {
 
   /** tools/list に載せる形. */
   def json: Json = Json.obj(
@@ -39,6 +41,16 @@ final case class McpTool[C](name: String,
 
 object McpTool {
   type Result = IO[Either[String, String]]
+
+  /** 文字のほかに、画像・ファイル（McpContent）を返すツールの結果. Left は Result と同じ失敗の文. */
+  type Contents = IO[Either[String, List[Json]]]
+
+  /** 画像・ファイルを返すツール（添付を読むなど. 中身は McpContent で作る）. */
+  def contents[C](name: String, description: String, schema: Json, readOnly: Boolean = true, scope: String = "")(
+    run: (C, ACursor) => Contents): McpTool[C] =
+    McpTool[C](name, description, schema, readOnly, scope = scope, content = Some(run))((c, a) =>
+      run(c, a).map(_.map(_.flatMap(_.hcursor.get[String]("text").toOption).mkString("\n")))
+    )
 }
 
 /** 入力スキーマと引数の読み取りの部品（各サービスの McpRoutes で `import sbirds.mcp.McpSchema.*` して使う）. */

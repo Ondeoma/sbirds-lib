@@ -47,6 +47,13 @@ class McpServerSpec extends CatsEffectSuite {
         McpTool[McpCaller]("boom", "例外。", schema(Nil), readOnly = true)((_, _) =>
           throw new RuntimeException("secret SQL detail")
         ),
+        McpTool.contents[McpCaller]("picture", "画像を返す。", schema(Nil))((_, _) =>
+          IO.pure(Right(McpContent.text("説明") :: Json.obj(
+            "type" -> "image".asJson,
+            "data" -> "AAAA".asJson,
+            "mimeType" -> "image/png".asJson
+          ) :: Nil))
+        ),
         McpTool[McpCaller]("send", "送る。", schema(Nil), readOnly = false, destructive = true, openWorld = true)((_, _) =>
           IO.pure(Right("sent"))
         )
@@ -144,9 +151,9 @@ class McpServerSpec extends CatsEffectSuite {
       ro <- app().run(post(rpc("tools/list"), "ro")).flatMap(json)
       roAll <- app(_.copy(hideDenied = false)).run(post(rpc("tools/list"), "ro")).flatMap(json)
     } yield {
-      assertEquals(names(rw), List("get_me", "echo", "boom", "send"))
-      assertEquals(names(ro), List("get_me", "boom"))
-      assertEquals(names(roAll), List("get_me", "echo", "boom", "send"))
+      assertEquals(names(rw), List("get_me", "echo", "boom", "picture", "send"))
+      assertEquals(names(ro), List("get_me", "boom", "picture"))
+      assertEquals(names(roAll), List("get_me", "echo", "boom", "picture", "send"))
       val send = rw.hcursor.downField("result").get[List[Json]]("tools").getOrElse(Nil).last.hcursor
       assertEquals(send.downField("inputSchema").get[String]("type"), Right("object"))
       val a = send.downField("annotations")
@@ -163,6 +170,15 @@ class McpServerSpec extends CatsEffectSuite {
       val me = parse(text(j)).getOrElse(Json.Null)
       assertEquals(s(me, "auth"), "Bearer rw")
       assertEquals(s(me, "mcp"), "1")
+    }
+  }
+
+  test("tools/call: 画像・ファイルを返すツールは、content にそのまま並べる") {
+    app().run(post(call("picture"))).flatMap(json).map { j =>
+      assert(!isError(j))
+      val cs = j.hcursor.downField("result").get[List[Json]]("content").getOrElse(Nil)
+      assertEquals(cs.map(s(_, "type")), List("text", "image"))
+      assertEquals(s(cs(1), "mimeType"), "image/png")
     }
   }
 
