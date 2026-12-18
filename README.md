@@ -23,6 +23,8 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 ### v0.5.40（絵文字 1 つの判定）
 
 - `sbirds.shared.Emoji.isOne`: 絵文字 1 つか（肌の色・ZWJ でつないだもの・旗・キーキャップを含む. 文字を混ぜたもの・2 つ並べたものは断る）。
+- `sbirds.shared.TextFold`: 表記ブレを吸収した比べ方（全角・半角（NFKC）、英字の大小、カタカナ・ひらがな）。`TextFold.contains(text, q)` で候補を絞る。DB の側は `sbirds.db.Sql.folded`・`Sql.foldedLike`（同じ規則を SQL で行う）。`parts.Combo` の絞り込みもこれを使う。
+- `sbirds.web.Dom.composing`: 日本語などの変換中のキーか（変換を確定する Enter を、候補の選択・送信に使わないため）。`parts.Combo`・`parts.UserPicker` はこれで確定の Enter を無視する。
   絵文字を選ぶ欄の検索は各サービスの分類にない絵文字（🙇 など）も出すので、リアクションの受け付けはこれで確かめる（stui から移した）。
 
 ### v0.5.39（絵文字の「最近」）

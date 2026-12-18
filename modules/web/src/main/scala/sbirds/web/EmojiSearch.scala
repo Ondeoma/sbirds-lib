@@ -1,7 +1,5 @@
 package sbirds.web
 
-import scala.scalajs.js
-
 /**
  * 絵文字を日本語・英語の名前で探す（parts/EmojiPicker.st が使う）. 名前は Unicode CLDR の注釈（EmojiNameData）.
  * 大文字・小文字、全角・半角、カタカナ・ひらがなの違いは見ない. 空白で区切った語は、すべてに当たるものだけを出す.
@@ -22,10 +20,7 @@ object EmojiSearch {
   private lazy val byEmoji: Map[String, Entry] = entries.map(e => e.emoji -> e).toMap
 
   /** 比べる形にする（NFKC・小文字・カタカナをひらがなに）. */
-  def normalize(s: String): String = {
-    val n = s.asInstanceOf[js.Dynamic].normalize("NFKC").asInstanceOf[String].toLowerCase
-    n.map(c => if (c >= 'ァ' && c <= 'ヶ') (c - 0x60).toChar else c)
-  }
+  def normalize(s: String): String = sbirds.shared.TextFold(s)
 
   /** 絵文字の名前（日本語. なければ英語）. 表にない絵文字は空. */
   def name(emoji: String): String =

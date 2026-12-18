@@ -39,10 +39,10 @@ def now(s: State, props: Props): String = props.shows.map(_.v).getOrElse(current
 /** 選択肢（clearLabel があれば先頭に「空」の選択肢）. */
 def all(props: Props): List[Opt] = (if (props.clearLabel.nonEmpty) List(Opt("", props.clearLabel)) else Nil) ++ props.live.map(_.v).getOrElse(props.options)
 
-def matches(o: Opt, q: String): Boolean = {
-  val t = q.trim.toLowerCase
-  t.isEmpty || o.label.toLowerCase.contains(t) || o.hint.toLowerCase.contains(t) || o.value.toLowerCase == t
-}
+/** 候補が入力に当たるか（全角・半角、英字の大小、カタカナ・ひらがなの違いは問わない）. */
+def matches(o: Opt, q: String): Boolean =
+  sbirds.shared.TextFold.contains(o.label, q) || (q.trim.nonEmpty && (sbirds.shared.TextFold.contains(o.hint, q) ||
+    sbirds.shared.TextFold(o.value) == sbirds.shared.TextFold(q.trim)))
 
 def filtered(s: State, props: Props) = computed { val q = s.q.v; if (props.filter) all(props).filter(matches(_, q)) else all(props) }
 
@@ -116,7 +116,8 @@ def choose(s: State, props: Props, o: Opt): Unit = {
 def key(s: State, props: Props, e: dom.Event): Unit = {
   val k = e.asInstanceOf[dom.KeyboardEvent]
   val list = filtered(s, props).v
-  k.key match {
+  // 変換を確定する Enter などは、選ぶ操作にしない
+  if (!Dom.composing(e)) k.key match {
     case "ArrowDown" => k.preventDefault(); if (!s.open.v) openList(s, props) else s.active := math.min(list.size - 1, s.active.v + 1)
     case "ArrowUp"   => k.preventDefault(); s.active := math.max(0, s.active.v - 1)
     case "Enter"     => k.preventDefault(); if (s.open.v) list.lift(s.active.v).foreach(choose(s, props, _)) else openList(s, props)

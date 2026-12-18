@@ -51,7 +51,8 @@ def pick(s: State, props: Props, p: Person): Unit = {
 def key(s: State, props: Props, e: dom.Event): Unit = {
   val k = e.asInstanceOf[dom.KeyboardEvent]
   val list = candidates(s, props).v
-  k.key match {
+  // 変換を確定する Enter などは、選ぶ操作にしない
+  if (!Dom.composing(e)) k.key match {
     case "ArrowDown" if list.nonEmpty => k.preventDefault(); s.open := true; s.active := math.min(s.active.v + 1, list.size - 1)
     case "ArrowUp" if list.nonEmpty   => k.preventDefault(); s.active := math.max(s.active.v - 1, 0)
     // 上下キーで選んでいなければ、最初の候補
