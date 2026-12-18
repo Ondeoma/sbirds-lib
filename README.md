@@ -24,6 +24,7 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 - `sbirds.shared.Emoji.isOne`: 絵文字 1 つか（肌の色・ZWJ でつないだもの・旗・キーキャップを含む. 文字を混ぜたもの・2 つ並べたものは断る）。
 - `sbirds.shared.TextFold`: 表記ブレを吸収した比べ方（全角・半角（NFKC）、英字の大小、カタカナ・ひらがな）。`TextFold.contains(text, q)` で候補を絞る。DB の側は `sbirds.db.Sql.folded`・`Sql.foldedLike`（同じ規則を SQL で行う）。`parts.Combo` の絞り込みもこれを使う。
+- `sbirds.shared.RecentEmojiList`・`sbirds.web.RecentEmojis`・`sbirds.db.RecentEmojiStore`: 絵文字の選択画面の「最近」。利用者ごとにサーバー（`GET`・`POST /api/me/recent-emojis`. 各サービスの `RecentEmojiRoutes`）に覚え、端末をまたいで同じものを出す。端末の localStorage は写し。API の無いサービスでは端末の分だけを使う。
 - `sbirds.web.Dom.composing`: 日本語などの変換中のキーか（変換を確定する Enter を、候補の選択・送信に使わないため）。`parts.Combo`・`parts.UserPicker` はこれで確定の Enter を無視する。
   絵文字を選ぶ欄の検索は各サービスの分類にない絵文字（🙇 など）も出すので、リアクションの受け付けはこれで確かめる（stui から移した）。
 
@@ -384,7 +385,7 @@ API の形が変わる（呼ぶ所を直す必要がある）。
 | `sharedJVM` / `sharedJS` | `sbirds.shared` | 日時（Timestamp）、エラーの応答（ErrorDto）、エラーコード（ErrorCode・AppError・LibErrorCode）、戻り先のパスの確認（SafePath）、WebRTC の ICE サーバー（`IceServer`） |
 | `observe` | `sbirds.observe` | OpenTelemetry（ログ・メトリクス・トレース）、コード付きのログ（`Log.report`） |
 | `http` | `sbirds.http` | エラーの応答とログ（`Errors`）、IP ごとの回数の制限（`RateLimit`・`RateLimitConfig`）、環境変数（`Env`）、画面の配信（`Spa`）、ヘルスチェック（`Health`）、TLS の待ち受け（`ServerTls`）、JDK の WebSocket のクライアント（`JdkWebSocket`. ノード間の転送用）、セキュリティのヘッダー（`SecurityHeaders`）、本文の上限（`BodyLimit`）、CSRF の確認（`Csrf`）、Routes の共通部分（`RouteHelpers`・`HttpParts`・`Cookies`）、セッションの Cookie（`SessionCookie`）、OIDC のログインの流れ（`OidcLoginFlow`）、WebRTC の ICE・TURN の設定（`IceConfig`）、IdP からの利用者の変更の受け口（`UserEventRoutes`）と 1 日 1 回の照らし合わせ（`UserReconciler`） |
-| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`）、監査ログ（`AuditLog`・`AuditLogStore`） |
+| `db` | `sbirds.db` | 接続のプールとマイグレーション（`Database`・`DbConfig`）、定期的な処理（`Periodic`）、送信待ちの表（`OutboxResult`・`Outbox`）、リース（`JobLock`）、SQL の部品（`Sql`）、ストアの共通部分（`TxStore`）、ノード間の通知（`PgBus`. LISTEN/NOTIFY）、複数台の構成のノードの登録（`Cluster`・`ClusterConfig`・`ClusterStore`）、変更履歴の読み位置（`GapCursor`・`SeenWindow`）、全ノードで共有する回数（`SharedCounter`）、監査ログ（`AuditLog`・`AuditLogStore`）、最近使った絵文字（`RecentEmojiStore`. 表 `user_recent_emoji` は各サービスのマイグレーションで作る） |
 | `net` | `sbirds.net` | SSRF 対策: アドレスの判定表（`NetAddress`）、宛先の確認と、確かめた IP にそのままつなぐクライアント・ソケット（`NetGuard`） |
 | `auth` | `sbirds.auth` | OIDC のクライアント（署名の検証あり）、暗号（Crypto・ApiKeys・SecretBox）、アプリの表示名（`AppNames`）、sruru の利用者の検索（`IdpDirectory`. まだログインしていない人を先に登録して、共有・メンバーの候補に出す。`status` で使えなくなった人の照らし合わせ）、利用者の変更の知らせの確かめ（`UserEvents`）とサービスの処理（`UserEventHandler`）、トークンの入口への POST（`OAuthToken`） |
 | `oauth` | `sbirds.oauth` | OAuth の提供側（認可コード + PKCE）: 許可の画面・トークン・失効（`OAuthProvider`）、クライアントの設定（`OAuthClient`）、認可コードと発行した API キーの保存（`OAuthCodeStore`・`OAuthKeyStore`） |

@@ -15,7 +15,7 @@ case class Props(onPick: String => Unit,
 case class State(act: ActionState, tab: RV[String], q: RV[String] = RV(""), adding: RV[Boolean] = RV(false), name: RV[String] = RV(""),
                  input: ElementRef[dom.HTMLInputElement] = ElementRef(), root: ElementRef[dom.HTMLElement] = ElementRef())
 
-// 最初は「最近」（使ったものがあれば）か、1 つ目の分類（よく使う）を開く
+// 最初は「最近」（使ったものがあれば）か、1 つ目の分類を開く
 def initState(props: Props) = {
   RecentEmojis.load()
   State(useAction(), RV(if (RecentEmojis.list.v.nonEmpty) Recent else props.categories.headOption.map(_._1).getOrElse(Custom)))
@@ -49,7 +49,9 @@ def fit(el: dom.HTMLElement): Unit = {
 
 val Custom = "カスタム"
 val Recent = "最近"
-def tabs(props: Props) = RecentEmojis.list.mapC(r => (if (r.nonEmpty) List(Recent) else Nil) ++ props.categories.map(_._1) :+ Custom)
+/** タブ（「最近」はいつも出す. まだ使ったものが無ければ、案内だけを出す）. */
+def tabs(props: Props): List[String] = (Recent :: props.categories.map(_._1)) :+ Custom
+def noRecent(s: State) = computed { showRecentTab(s).v && RecentEmojis.list.v.isEmpty }
 def tabClass(s: State, t: String) = s.tab.mapC(x => if (x == t) "tab active" else "tab")
 def emojis(s: State, props: Props) = s.tab.mapC(t => props.categories.find(_._1 == t).map(_._2).getOrElse(Nil))
 def customs(s: State) = CustomEmojis.custom
@@ -116,6 +118,7 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
       <button v-for="e in found(s, props)" type="button" class="em" :title="title(e)" @click="choose(props, e)">{{ e }}</button>
     </div>
     <p v-if="nothing(s, props)" class="muted small none">見つかりません（漢字の名前は漢字で探してください。例: 笑顔）</p>
+    <p v-if="noRecent(s)" class="muted small none">まだありません。絵文字を選ぶと、ここに新しい順に出ます（この端末に覚えます）</p>
     <div v-if="showRecentTab(s)" class="grid">
       <button v-for="r in recents" :key="r._1" type="button" class="em" :title='r._2.fold(title(r._1))(_ => r._1)' @click="choose(props, r._1)">
         <img v-if="r._2.isDefined" :src='r._2.getOrElse("")' alt="" class="cemoji"><template v-else>{{ r._1 }}</template></button>
