@@ -9,6 +9,7 @@ import scala.scalajs.js.typedarray.Uint8Array
 
 /**
  * PWA: Service Worker（frontend/public/sw.js）の登録と、プッシュ通知の購読（この端末で受け取る）.
+ * 通知やリンクから開いたときは、開いている画面の中で切り替える（onOpen・launches. manifest の launch_handler は focus-existing）.
  * 設定の画面の部品 PushToggle から使う. sw.js は画面とは別に動くスクリプトなので JS のまま.
  */
 object Pwa {
@@ -37,15 +38,14 @@ object Pwa {
           val kind = if (js.isUndefined(d) || d == null) "" else String.valueOf(d.selectDynamic("type"))
           if (kind == "sbirds-open") {
             val path = String.valueOf(d.url)
-            if (path.startsWith("/") && !path.startsWith("//")) {
-              io.github.ondeoma.scalactive.components.ComponentManager.Router.go(path)
+            if (open(path, "push"))
               e.asInstanceOf[js.Dynamic].ports.asInstanceOf[js.Array[dom.MessagePort]].headOption.foreach(_.postMessage(
                 "ok"
               ))
-            }
           }
         }
       )
+    launches()
     if (supportsSw && (!isLocalDev || scala.util.Try(dom.window.localStorage.getItem("sw.dev")).toOption.contains("1")))
       dom.window.addEventListener(
         "load",
@@ -53,6 +53,42 @@ object Pwa {
           nav.serviceWorker.register("/sw.js").asInstanceOf[js.Promise[js.Any]].toFuture.failed.foreach(_ => ())
         }
       )
+  }
+
+  /**
+   * 外から開いたとき（プッシュ通知を押した・メールなどのリンクをインストールしたアプリが受け取った）に、画面を切り替える前に呼ぶもの.
+   * 引数は開くパス（/… ）と、どこから開いたか（"push"・"link"）. 例: stui のタブ機能は、新しいタブで開く.
+   */
+  private val openers = js.Array[(String, String) => Unit]()
+
+  def onOpen(f: (String, String) => Unit): Unit = openers.push(f)
+
+  /** 同じサイトのパスなら、onOpen を呼んでから、画面の中でそのページへ切り替える（読み込み直さない）. */
+  private def open(path: String, from: String): Boolean =
+    if (!path.startsWith("/") || path.startsWith("//")) false
+    else {
+      openers.foreach(f => scala.util.Try(f(path, from)))
+      io.github.ondeoma.scalactive.components.ComponentManager.Router.go(path)
+      true
+    }
+
+  /**
+   * インストールしたアプリ（PWA）で、メールなどのリンクを開いたとき: manifest の launch_handler（focus-existing）で、
+   * 開いているアプリの画面に launchQueue で届く. 新しい画面を開かずに、その画面の中で切り替える.
+   * 起動したときにも、今の場所で 1 回届くので、今の場所と同じなら何もしない.
+   */
+  private def launches(): Unit = {
+    val q = win.launchQueue
+    if (!js.isUndefined(q) && q != null)
+      q.setConsumer((params: js.Dynamic) => {
+        val target = params.targetURL
+        if (!js.isUndefined(target) && target != null) {
+          val u = new dom.URL(String.valueOf(target))
+          val path = u.pathname + u.search + u.hash
+          val here = dom.window.location.pathname + dom.window.location.search + dom.window.location.hash
+          if (u.origin == dom.window.location.origin && path != here) open(path, "link")
+        }
+      })
   }
 
   private object PrefsApi extends ApiBase
