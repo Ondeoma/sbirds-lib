@@ -81,6 +81,14 @@ final case class SessionSql(sessions: String = "session",
   /** ログインしたときの項目（OIDC でログインしたとき. `AppNames.fromStored` で読む）. */
   def claimsOf(tokenHash: Array[Byte]): ConnectionIO[Option[String]] = claimsQuery(tokenHash).option.map(_.flatten)
 
+  /**
+   * その人の最後のログインの項目（期限がいちばん先のセッション）. その人のセッションが無ければ、ほかの人の最後のログインの項目.
+   * メールなど、画面の外でアプリの表示名（`AppNames.fromStored` の `SelfKey`）を出すときに使う.
+   */
+  def latestClaims(userId: UUID): ConnectionIO[Option[String]] =
+    (fr"select" ++ c(claims) ++ fr"from" ++ c(sessions) ++ fr"where" ++ c(claims) ++ fr"is not null order by" ++
+      c(user) ++ fr"= $userId desc," ++ c(expires) ++ fr"desc limit 1").query[String].option
+
   private[db] def claimsQuery(tokenHash: Array[Byte]): Query0[Option[String]] =
     (fr"select" ++ c(claims) ++ fr"from" ++ c(sessions) ++ fr"where" ++ c(hash) ++ fr"= $tokenHash").query[Option[
       String
@@ -125,6 +133,9 @@ abstract class SessionTxStore(xa: Transactor[IO], protected val sessions: Sessio
 
   /** セッションに持った項目（OIDC でログインしたとき. AppNames.fromStored で読む）. */
   def sessionClaims(hash: Array[Byte]): IO[Option[String]] = tx(sessions.claimsOf(hash))
+
+  /** その人（いなければ、ほかの人）の最後のログインの項目（メールなどで、アプリの表示名を出すとき. SessionSql.latestClaims）. */
+  def latestSessionClaims(userId: UUID): IO[Option[String]] = tx(sessions.latestClaims(userId))
 
   /** セッションを消す. */
   def deleteSession(hash: Array[Byte]): IO[Unit] = tx(sessions.delete(hash)).void

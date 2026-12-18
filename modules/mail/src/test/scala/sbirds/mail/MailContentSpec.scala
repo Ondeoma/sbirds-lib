@@ -46,4 +46,55 @@ class MailContentSpec extends munit.FunSuite {
     assert(mp.getBodyPart(0).isMimeType("text/plain"))
     assert(mp.getBodyPart(1).isMimeType("text/html"))
   }
+
+  test("行の差分: 変わった行の前後 2 行を残し、離れた同じ行は省く") {
+    import LineDiff.Op.*
+    val before = (1 to 10).map(i => s"行$i").mkString("\n")
+    val after = before.replace("行5", "行5を直した") + "\n行11"
+    // 1 行だけなら省かない（行8）. 2 行以上なら省く（行1・行2）
+    assertEquals(
+      LineDiff(before, after),
+      List(
+        Skip(2),
+        Same("行3"),
+        Same("行4"),
+        Del("行5"),
+        Add("行5を直した"),
+        Same("行6"),
+        Same("行7"),
+        Same("行8"),
+        Same("行9"),
+        Same("行10"),
+        Add("行11")
+      )
+    )
+    assertEquals(LineDiff("同じ", "同じ"), Nil)
+  }
+
+  test("変更: 短い値は「前 → 後」、長い値は行の差分. 値はエスケープし、空は（なし）") {
+    val c = MailContent(
+      Heading("SKEA-1 <題名>", Some("https://skea.example.com/tasks/SKEA-1")),
+      Changes(List(
+        MailChange("ステータス", "作業前", "完了"),
+        MailChange("担当者", "", "田中"),
+        MailChange("説明", "一行目\n二行目", "一行目\n<script>")
+      )),
+      Quote("こんにちは\n<b>よろしく</b>", Some("田中 さん"))
+    )
+    assertEquals(
+      c.text,
+      "SKEA-1 <題名>\nhttps://skea.example.com/tasks/SKEA-1\n\nステータス: 作業前 → 完了\n担当者: （なし） → 田中\n説明:\n    一行目\n  - 二行目\n  + <script>\n\n田中 さん\n> こんにちは\n> <b>よろしく</b>\n"
+    )
+    val h = c.html("課題管理")
+    assert(h.contains("SKEA-1 &lt;題名&gt;</a>"), h)
+    assert(h.contains("line-through"), h)
+    assert(h.contains("<del>二行目</del>"), h)
+    assert(h.contains("&lt;script&gt;") && !h.contains("<script>"), h)
+    assert(h.contains("&lt;b&gt;よろしく&lt;/b&gt;"), h)
+    assert(h.contains("（なし）"), h)
+  }
+
+  test("スレッド: References・In-Reply-To に、送信元のドメインの Message-ID を入れる") {
+    assertEquals(Mail.threadId("task-1a2b\r\n<x>", "skea@mail.example.com"), "<thread.task-1a2bx@mail.example.com>")
+  }
 }

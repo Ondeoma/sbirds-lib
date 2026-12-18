@@ -15,8 +15,16 @@ final case class SmtpConfig(host: String,
                             from: String,
                             timeoutMillis: Int = 15000)
 
-/** メール. body は文字だけの本文. html があれば、文字の本文と HTML の両方を送る（multipart/alternative）. */
-final case class Mail(to: String, toName: String, subject: String, body: String, html: Option[String] = None)
+/**
+ * メール. body は文字だけの本文. html があれば、文字の本文と HTML の両方を送る（multipart/alternative）.
+ * thread を渡すと、同じ値のメールをメールソフトが 1 つのスレッドにまとめるよう、References・In-Reply-To を付ける（例: タスクの ID）.
+ */
+final case class Mail(to: String,
+                      toName: String,
+                      subject: String,
+                      body: String,
+                      html: Option[String] = None,
+                      thread: Option[String] = None)
 
 object Mail {
 
@@ -26,6 +34,14 @@ object Mail {
 
   /** ヘッダーに入れる値（改行などの制御文字を空白にする. ヘッダーの注入を防ぐ）. */
   def headerValue(s: String): String = s.map(c => if (c.isControl) ' ' else c).trim
+
+  /** スレッドの Message-ID（<値@送信元のドメイン>. 値は英数字と . - _ だけにする）. */
+  def threadId(thread: String, from: String): String = {
+    val id = thread.filter(c => c.isLetterOrDigit && c < 128 || c == '.' || c == '-' || c == '_').take(200)
+    val domain =
+      from.reverse.takeWhile(_ != '@').reverse.filter(c => c.isLetterOrDigit && c < 128 || c == '.' || c == '-')
+    s"<thread.$id@${if domain.isEmpty then "sbirds" else domain}>"
+  }
 }
 
 trait Mailer {
@@ -76,6 +92,11 @@ final class SmtpMailer(cfg: SmtpConfig) extends Mailer {
       case Some(_) => msg.setContent(SmtpMailer.body(m))
     }
     msg.setSentDate(new Date())
+    m.thread.filter(_.nonEmpty).foreach { t =>
+      val id = Mail.threadId(t, new InternetAddress(Mail.headerValue(cfg.from)).getAddress)
+      msg.setHeader("References", id)
+      msg.setHeader("In-Reply-To", id)
+    }
     Transport.send(msg)
   }
 }

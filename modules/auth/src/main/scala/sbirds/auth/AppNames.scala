@@ -64,4 +64,8 @@ object AppNames {
 
   /** そのサービス自身の表示名のキー */
   val SelfKey = "_self"
+
+  /** セッションに持った値から、そのサービス自身の表示名（sruru に登録した名前）を読む. 無ければ fallback. */
+  def selfName(stored: Option[String], fallback: String): String =
+    stored.flatMap(fromStored(_).get(SelfKey)).map(_.trim).filter(_.nonEmpty).getOrElse(fallback)
 }
