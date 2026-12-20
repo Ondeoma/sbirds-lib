@@ -780,6 +780,7 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 | `Badge` | 未読の数を画面の外に出す（`set(n)`）。タブの題名の頭に「(n) 」、タブのアイコンの右上に赤い丸と数（別のオリジンのロゴで CORS を許していなければ付けない）、インストールした Web アプリのアイコンに数（Badging API）。`AppNames.relogo` でロゴに替えても印を描き直す。画面を閉じている間は `sw.js` がプッシュ通知を受けたときにアプリのアイコンに印を付ける（ペイロードの `badge` が数ならその数） |
 | `Dialog`・`parts.DialogHost` | 確認・入力・選択（`confirm`・`prompt(danger, placeholder)`・`choose(radio, onCancel)`・`alert`） |
 | `LeaveGuard.install(dirty)` | 保存していない変更があるときに、画面を移る・閉じる前に確かめる |
+| `SaveBar.install()` | 保存の帯（`<div class="savebar">`）を画面の下に浮かべ、入力すると「未保存の変更があります」と出す。⌘S・Ctrl+S で、保存の帯か、ダイアログの保存のボタン列（`save-actions`）を持つフォームを送る。スタイルも入れる（起動のときに 1 回呼ぶ） |
 | `parts.Avatar`・`parts.Combo`・`Person`・`Opt` | 人のアイコン、オートコンプリート（`onQuery`・`filter = false` でサーバーの検索にも使える） |
 | `parts.UserPicker`・`PeopleSearch` | 人を探して選ぶ（`search: String => Future[List[Person]]`。`PeopleSearch` を使うと、選んだ Person から元の値を引ける。`combo` で Combo の見た目） |
 | `parts.EmojiPicker`・`CustomEmojis`・`EmojiSearch` | リアクションの絵文字（分類は `categories` で渡す）とカスタム絵文字（/api/emoji）。上の欄で、日本語・英語の名前で探せる（名前は Unicode CLDR の注釈。`EmojiNameData` は `tools/emoji-names.mjs` で作る） |
