@@ -196,4 +196,7 @@ object GoogleLink {
 
   /** Google カレンダーの予定を作る・変える（primary のカレンダー）. */
   val CalendarScope: String = "https://www.googleapis.com/auth/calendar.events"
+
+  /** Google ToDo リストのタスクを作る・変える（期日のあるタスクは Google カレンダーの ToDo にも出る）. */
+  val TasksScope: String = "https://www.googleapis.com/auth/tasks"
 }
