@@ -24,6 +24,7 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 - `sbirds.shared.Emoji.isOne`: 絵文字 1 つか（肌の色・ZWJ でつないだもの・旗・キーキャップを含む. 文字を混ぜたもの・2 つ並べたものは断る）。
 - `sbirds.shared.TextFold`: 表記ブレを吸収した比べ方（全角・半角（NFKC）、英字の大小、カタカナ・ひらがな）。`TextFold.contains(text, q)` で候補を絞る。DB の側は `sbirds.db.Sql.folded`・`Sql.foldedLike`（同じ規則を SQL で行う）。`parts.Combo` の絞り込みもこれを使う。
+- `sbirds.shared.MentionRank.sort`: メンションの候補の並べ替え（文脈で近い人〈担当・最近書いた人など〉を上に、打った文字で始まる名前を次に、自分をいちばん下に）。
 - `sbirds.shared.RecentEmojiList`・`sbirds.web.RecentEmojis`・`sbirds.db.RecentEmojiStore`: 絵文字の選択画面の「最近」。利用者ごとにサーバー（`GET`・`POST /api/me/recent-emojis`. 各サービスの `RecentEmojiRoutes`）に覚え、端末をまたいで同じものを出す。端末の localStorage は写し。API の無いサービスでは端末の分だけを使う。
 - `sbirds.web.Dom.composing`: 日本語などの変換中のキーか（変換を確定する Enter を、候補の選択・送信に使わないため）。`parts.Combo`・`parts.UserPicker` はこれで確定の Enter を無視する。
   絵文字を選ぶ欄の検索は各サービスの分類にない絵文字（🙇 など）も出すので、リアクションの受け付けはこれで確かめる（stui から移した）。
