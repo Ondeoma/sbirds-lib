@@ -69,7 +69,8 @@ enum LinkFailure {
  * 兄弟のサービスとの連携（クライアントの側）. 各ユーザーが相手の許可の画面で許可し、受け取ったトークンを box で暗号化して保存する
  * （表は integration_state・integration_token. マイグレーションは各サービス）.
  */
-final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: IntegrationTokenStore, box: SecretBox) {
+final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: IntegrationTokenStore, box: SecretBox)
+  extends OAuthLink {
 
   def provider: String = cfg.provider
 
@@ -90,7 +91,7 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
    * 連携を始める: state と PKCE の verifier を10分保存し、相手の許可の画面の URL を返す.
    * loginHint は連携を始めた利用者の IdP の sub（相手は、別の利用者がログインしていれば許可させない. 無ければ付けない）.
    */
-  def authorizeUrl(uid: UUID, redirectUri: String, returnTo: String, loginHint: Option[String] = None): IO[String] = {
+  def authorizeUrl(uid: UUID, redirectUri: String, returnTo: String, loginHint: Option[String]): IO[String] = {
     val state = Crypto.randomToken(24)
     val verifier = Crypto.randomToken(48)
     store.saveState(state, uid, provider, verifier, returnTo, Instant.now().plusSeconds(600)).as(
@@ -118,7 +119,7 @@ final class LinkClient(val cfg: LinkConfig, http: Client[IO], val store: Integra
                code: String,
                verifier: String,
                redirectUri: String,
-               expectedSub: Option[String] = None): IO[LinkClient.Exchanged] = {
+               expectedSub: Option[String]): IO[LinkClient.Exchanged] = {
     val form = UrlForm(
       "grant_type" -> "authorization_code",
       "code" -> code,

@@ -18,8 +18,8 @@ trait LinkSite {
   /** このサービスの公開 URL（相手に登録する戻りの URL は {publicUrl}/api/integrations/{連携先}/callback）. */
   def publicUrl: String
 
-  /** 連携先の LinkClient（設定されていなければ None）. */
-  def link(provider: String): Option[LinkClient]
+  /** 連携先（兄弟のサービスの LinkClient・GoogleLink など. 設定されていなければ None）. */
+  def link(provider: String): Option[OAuthLink]
 
   /**
    * 利用者の IdP（sruru）の sub（利用者の表の sub 列. 開発用のログインなどで無ければ None）.
@@ -103,7 +103,7 @@ final class LinkRoutes(site: LinkSite, known: String => Boolean) extends Http4sD
   private def deleteConnection(req: Request[IO], p: String): IO[Response[IO]] =
     site.withUser(req)(uid => withLink(p)(l => l.disconnect(uid) *> site.onDisconnected(uid, p) *> NoContent()))
 
-  private def withLink(p: String)(f: LinkClient => IO[Response[IO]]): IO[Response[IO]] =
+  private def withLink(p: String)(f: OAuthLink => IO[Response[IO]]): IO[Response[IO]] =
     site.link(p).fold(site.notConfigured(p))(f)
 
   private def found(to: String): Response[IO] = HttpParts.redirect(to, noStore = true, lenient = true)

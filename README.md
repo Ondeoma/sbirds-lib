@@ -185,6 +185,9 @@ B のトークンが A の連携として保存されていた）。sruru の su
   - `OAuthCode` に `loginHint`、`OAuthCodeStore` は `oauth_code.login_hint` を読み書きする。**各サービスに
     `alter table oauth_code add column if not exists login_hint text` の移し替えが要る**（null を許すので、古い版と同時に動いても壊れない）。
 - 連携する側（`sbirds.links`）:
+  - `OAuthLink`: `LinkRoutes` が使う連携先の型（`LinkClient` と `GoogleLink`）。`LinkSite.link` は `Option[OAuthLink]` を返す（`Option[LinkClient]` を返す今の実装はそのまま通る）。
+  - `GoogleLink`（`GoogleConfig.fromEnv` は `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`）: Google の API に利用者ごとにつなぐ。許可のときの refresh token を暗号化して
+    `integration_token` に保存し、呼ぶとき（`call`）に 1 時間のアクセストークンに替えて覚える。取り消されていたら保存を消して `LinkFailure.Expired`。
   - `LinkSite.subOf(uid): IO[Option[String]]`（利用者の IdP の sub. 既定なし）。`LinkRoutes` は、連携を始めるときに `login_hint` として渡し、
     トークンを受け取ったときに応答の `sub` と照らす。違えば相手のトークンを失効させて保存せず、`result=account_mismatch` で戻す
     （`LinkRoutes.AccountMismatch`。画面の文言は `sbirds.shared.LinkResult.accountMismatchMessage(相手の名前)`. 画面〈Scala.js〉からも使える）。相手が古い版で `sub` を返さなければ確かめずに保存する。
