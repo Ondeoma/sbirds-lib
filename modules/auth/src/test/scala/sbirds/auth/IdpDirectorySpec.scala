@@ -64,6 +64,33 @@ class IdpDirectorySpec extends munit.FunSuite {
     assertEquals(registered, List("a"))
   }
 
+  test("searchGroups: directory/groups を呼び、名前を返す. 失敗・q が空は空で、preloadGroups は見つかった名前を登録する") {
+    var seen: Option[Request[IO]] = None
+    val http = client { req =>
+      seen = Some(req)
+      Ok(Json.obj("groups" -> Json.arr(
+        Json.obj("name" -> Json.fromString("営業部"), "description" -> Json.fromString("")),
+        Json.obj("name" -> Json.fromString(""))
+      )))
+    }
+    val dir = new IdpDirectory(http, Some(cfg))
+    assertEquals(dir.searchGroups(" 営業 ", 7).unsafeRunSync(), List("営業部"))
+    assertEquals(seen.get.uri.path.renderString, "/api/directory/groups")
+    assertEquals(seen.get.uri.query.params, Map("q" -> "営業", "limit" -> "7"))
+    assertEquals(dir.searchGroups(" ").unsafeRunSync(), Nil)
+    assertEquals(
+      new IdpDirectory(
+        client(_ => IO.pure(Response[IO](Status.NotFound))),
+        Some(cfg)
+      ).searchGroups("a").unsafeRunSync(),
+      Nil
+    )
+    assertEquals(IdpDirectory.none.searchGroups("a").unsafeRunSync(), Nil)
+    var registered = List.empty[String]
+    dir.preloadGroups("営業")(ns => IO { registered = ns } *> IO.raiseError(new RuntimeException("飛ばす"))).unsafeRunSync()
+    assertEquals(registered, List("営業部"))
+  }
+
   // ---------------------------------------------------------------- status（照らし合わせ）
 
   private def statusOf(r: IO[Response[IO]], to: FiniteDuration = 30.seconds) =

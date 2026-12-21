@@ -57,6 +57,20 @@ final class IdpDirectory(http: Client[IO],
     }
 
   /**
+   * sruru のグループを名前の一部で探す（`GET {issuer}/api/directory/groups`）. 名前は groups クレームと同じ.
+   * まだメンバーのだれもログインしていない（サービスの側にない）グループを、共有の相手に選べるようにするために使う.
+   * 失敗・時間切れは search と同じく空.
+   */
+  def searchGroups(q: String, limit: Int = 10): IO[List[String]] =
+    oidc.filter(_ => q.trim.nonEmpty).fold(IO.pure(List.empty[String])) { c =>
+      val base = request(c, Method.GET, "/api/directory/groups")
+      val req = base.withUri(base.uri.withQueryParam("q", q.trim).withQueryParam("limit", limit))
+      http.run(req).use { r =>
+        if r.status.isSuccess then r.as[Json].map(IdpDirectory.parseGroups) else IO.pure(Nil)
+      }.timeout(timeout).handleError(_ => Nil)
+    }
+
+  /**
    * 利用者の状態を問い合わせる（`POST {issuer}/api/directory/status`. 本文は `{"subs":[...]}`. 1 回 `IdpDirectory.MaxStatusBatch` 件まで）.
    * search と違い、失敗を空と混ぜない: OIDC なし・つながらない・2xx 以外・時間切れ（statusTimeout）・応答の形の誤りは Left.
    * Right には問い合わせた sub のうち、応答にあったものだけが入る.
@@ -83,6 +97,10 @@ final class IdpDirectory(http: Client[IO],
   /** q で探して見つかった人を register で先に登録する. 登録の失敗は飛ばす（検索そのものは止めない）. */
   def preload(q: String, limit: Int = 10)(register: IdpUser => IO[Unit]): IO[Unit] =
     search(q, limit).flatMap(_.traverse_(u => register(u).attempt.void))
+
+  /** q で探して見つかったグループの名前を register で先に登録する（失敗は飛ばす）. */
+  def preloadGroups(q: String, limit: Int = 10)(register: List[String] => IO[Unit]): IO[Unit] =
+    searchGroups(q, limit).flatMap(ns => if ns.isEmpty then IO.unit else register(ns).attempt.void)
 }
 
 object IdpDirectory {
@@ -111,6 +129,10 @@ object IdpDirectory {
         } yield sub -> v
       }.map(_.toMap)
     }
+
+  private[auth] def parseGroups(j: Json): List[String] =
+    j.hcursor.downField("groups").as[List[Json]].getOrElse(Nil).flatMap(_.hcursor.get[String]("name").toOption)
+      .filter(_.nonEmpty)
 
   private[auth] def parse(j: Json): List[IdpUser] =
     j.hcursor.downField("users").as[List[Json]].getOrElse(Nil).flatMap { u =>
