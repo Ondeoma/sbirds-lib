@@ -156,4 +156,48 @@ class IdpDirectorySpec extends munit.FunSuite {
       Right(Map.empty)
     )
   }
+
+  test("avatarSync: directory/settings を読む. OIDC なしは false、失敗・形の誤りは None") {
+    val on = client(req =>
+      if req.uri.path.renderString == "/api/directory/settings" then Ok(Json.obj("avatarSync" -> Json.True))
+      else IO.pure(Response[IO](Status.NotFound))
+    )
+    assertEquals(new IdpDirectory(on, Some(cfg)).avatarSync.unsafeRunSync(), Some(true))
+    assertEquals(new IdpDirectory(on, None).avatarSync.unsafeRunSync(), Some(false))
+    val broken = client(_ => Ok(Json.obj()))
+    assertEquals(new IdpDirectory(broken, Some(cfg)).avatarSync.unsafeRunSync(), None)
+    val failing = client(_ => IO.pure(Response[IO](Status.InternalServerError)))
+    assertEquals(new IdpDirectory(failing, Some(cfg)).avatarSync.unsafeRunSync(), None)
+  }
+
+  test("putAvatar・deleteAvatar: sub を付けて送り、失敗は sruru の文言を Left で返す") {
+    var seen: List[(Method, String, Option[String], Option[String], Int)] = Nil
+    val http = client { req =>
+      req.body.compile.toVector.flatMap { b =>
+        seen = seen :+
+          (
+            req.method,
+            req.uri.path.renderString,
+            req.uri.query.params.get("sub"),
+            req.contentType.map(c => s"${c.mediaType.mainType}/${c.mediaType.subType}"),
+            b.size
+          )
+        if req.uri.query.params.get("sub").contains("ng") then
+          IO.pure(Response[IO](Status.Forbidden).withEntity(Json.obj("message" -> Json.fromString("連携していません"))))
+        else IO.pure(Response[IO](Status.NoContent))
+      }
+    }
+    val dir = new IdpDirectory(http, Some(cfg))
+    assertEquals(dir.putAvatar("taro", Array[Byte](1, 2, 3), "image/png").unsafeRunSync(), Right(()))
+    assertEquals(dir.deleteAvatar("taro").unsafeRunSync(), Right(()))
+    assertEquals(dir.putAvatar("ng", Array[Byte](1), "image/png").unsafeRunSync(), Left("連携していません"))
+    assertEquals(
+      seen.take(2),
+      List(
+        (Method.PUT, "/api/directory/avatar", Some("taro"), Some("image/png"), 3),
+        (Method.DELETE, "/api/directory/avatar", Some("taro"), None, 0)
+      )
+    )
+    assert(new IdpDirectory(http, None).putAvatar("taro", Array[Byte](1), "image/png").unsafeRunSync().isLeft)
+  }
 }

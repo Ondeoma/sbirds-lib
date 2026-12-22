@@ -94,6 +94,48 @@ final class IdpDirectory(http: Client[IO],
     }
   }
 
+  /**
+   * アイコンの連携の設定（`GET {issuer}/api/directory/settings` の avatarSync. sruru のアプリの設定）.
+   * OIDC なしは Some(false). つながらない・2xx 以外・時間切れ・形の誤りは None（呼び手は前の値のままにする）.
+   */
+  def avatarSync: IO[Option[Boolean]] =
+    oidc.fold(IO.pure(Option(false))) { c =>
+      http.run(request(c, Method.GET, "/api/directory/settings")).use { r =>
+        if r.status.isSuccess then r.as[Json].map(_.hcursor.get[Boolean]("avatarSync").toOption) else IO.pure(None)
+      }.timeout(timeout).handleError(_ => None)
+    }
+
+  /**
+   * 利用者の上げたアイコンを、その人の sruru のアイコンにする（`PUT {issuer}/api/directory/avatar?sub=`. 本文は画像）.
+   * sruru でアイコンの連携を有効にしたアプリだけが使える. 失敗は Left（sruru の文言か、HTTP の状態）.
+   */
+  def putAvatar(sub: String, image: Array[Byte], contentType: String): IO[Either[String, Unit]] =
+    avatarCall(sub, Method.PUT)(r =>
+      // 本文は画像のバイト列のまま（circe の符号化に拾われないように、エンコーダを明示する）
+      r.withEntity(image)(using EntityEncoder.byteArrayEncoder).putHeaders(
+        org.http4s.headers.`Content-Type`(MediaType.parse(contentType).getOrElse(
+          MediaType.application.`octet-stream`
+        ))
+      )
+    )
+
+  /** その人の sruru のアイコンを外す（`DELETE {issuer}/api/directory/avatar?sub=`）. */
+  def deleteAvatar(sub: String): IO[Either[String, Unit]] = avatarCall(sub, Method.DELETE)(identity)
+
+  private def avatarCall(sub: String, method: Method)(f: Request[IO] => Request[IO]): IO[Either[String, Unit]] =
+    oidc match {
+      case None => IO.pure(Left("OIDC が設定されていないので、IdP にアイコンを送れません"))
+      case Some(c) =>
+        val base = request(c, method, "/api/directory/avatar")
+        http.run(f(base.withUri(base.uri.withQueryParam("sub", sub)))).use { r =>
+          if r.status.isSuccess then IO.pure(Right(()))
+          else
+            r.as[Json].map(j =>
+              j.hcursor.get[String]("message").orElse(j.hcursor.get[String]("error")).toOption
+            ).handleError(_ => None).map(m => Left(m.getOrElse(s"HTTP ${r.status.code}")))
+        }.timeout(statusTimeout).handleError(e => Left(e.toString))
+    }
+
   /** q で探して見つかった人を register で先に登録する. 登録の失敗は飛ばす（検索そのものは止めない）. */
   def preload(q: String, limit: Int = 10)(register: IdpUser => IO[Unit]): IO[Unit] =
     search(q, limit).flatMap(_.traverse_(u => register(u).attempt.void))

@@ -52,6 +52,8 @@ enum LibErrorCode(val code: String, val status: Int, val message: String) extend
   case IdpStatusFailed
     extends LibErrorCode("SBL-9402", 502, "IdP に利用者の状態を問い合わせられませんでした（この回の照らし合わせは飛ばします）")
   case UserReconcileFailed extends LibErrorCode("SBL-9403", 500, "IdP との利用者の照らし合わせに失敗しました")
+  case AvatarSyncReadFailed extends LibErrorCode("SBL-9404", 502, "IdP からアイコンの連携の設定を読めませんでした（前の設定のままにします）")
+  case AvatarSyncUploadFailed extends LibErrorCode("SBL-9405", 502, "IdP（sruru）にアイコンを登録できませんでした。しばらくしてからお試しください")
   case SecretUnreadable extends LibErrorCode(
       "SBL-9601",
       500,
