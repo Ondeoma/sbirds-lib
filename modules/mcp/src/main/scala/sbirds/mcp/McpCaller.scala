@@ -35,11 +35,20 @@ final class McpCaller(api: HttpRoutes[IO],
    * 大きさの上限・権限・監査は REST の側のまま）.
    */
   def upload(uri: Uri, file: McpCaller.FileData, field: String = "file"): IO[Either[String, Json]] =
+    uploadStream(uri, file.name, file.contentType, Entity.strict(scodec.bits.ByteVector(file.bytes)), field)
+
+  /** upload の、中身をメモリに溜めずに流す版（McpUploads で受けた大きなファイル用）. */
+  def uploadStream(uri: Uri, name: String, contentType: String, body: Entity[IO], field: String = "file")
+    : IO[Either[String, Json]] =
     Multiparts.forSync[IO].flatMap(mps =>
       mps
-        .multipart(Vector(McpCaller.filePart(field, file)))
+        .multipart(Vector(McpCaller.filePart(field, name, contentType, body)))
         .flatMap(mp => run(Request[IO](Method.POST, uri).withEntity(mp).putHeaders(mp.headers)))
     )
+
+  /** 本文がファイルの中身そのものの API（PUT /api/files/{id}/upload?name=… など）に送る. */
+  def putStream(uri: Uri, contentType: String, body: Entity[IO]): IO[Either[String, Json]] =
+    run(Request[IO](Method.PUT, uri, entity = body).putHeaders(McpCaller.contentTypeOf(contentType)))
 
   /**
    * ファイルを GET で読む（添付の配信など）. 名前は Content-Disposition の filename*・filename、無ければ URL の最後の部分.
@@ -96,17 +105,20 @@ object McpCaller {
    * multipart のファイルの部分. 名前は filename*（RFC 5987 の UTF-8）で送る（filename にそのまま入れると、日本語の名前が ? に化ける）.
    * filename には ASCII にした名前も入れる（filename* を読まない受け手向け）.
    */
-  def filePart(field: String, file: FileData): Part[IO] = {
+  def filePart(field: String, name: String, contentType: String, body: Entity[IO]): Part[IO] = {
     import org.typelevel.ci.*
-    val ascii = file.name.map(c => if c >= 0x20 && c < 0x7f && c != '"' && c != '\\' then c else '_')
+    val ascii = name.map(c => if c >= 0x20 && c < 0x7f && c != '"' && c != '\\' then c else '_')
     Part[IO](
       Headers(
-        `Content-Disposition`("form-data", Map(ci"name" -> field, ci"filename" -> ascii, ci"filename*" -> file.name)),
-        `Content-Type`(MediaType.parse(file.contentType).getOrElse(MediaType.application.`octet-stream`))
+        `Content-Disposition`("form-data", Map(ci"name" -> field, ci"filename" -> ascii, ci"filename*" -> name)),
+        contentTypeOf(contentType)
       ),
-      Entity.strict(scodec.bits.ByteVector(file.bytes))
+      body
     )
   }
+
+  private def contentTypeOf(s: String): `Content-Type` =
+    `Content-Type`(MediaType.parse(s).getOrElse(MediaType.application.`octet-stream`))
 
   /** 応答のファイルの名前（Content-Disposition の filename*（UTF-8）・filename. 無ければ URL の最後の部分）. */
   def fileName(r: Response[IO], uri: Uri): String = {
@@ -143,7 +155,6 @@ object McpCaller {
       case d => (None, d)
     }
     val clean = b64.filterNot(_.isWhitespace)
-    val fileName = name.trim.split("[/\\\\]").lastOption.map(_.trim).filter(_.nonEmpty).getOrElse("file")
     val ct = contentType.map(_.trim).filter(_.nonEmpty).orElse(dataType).getOrElse("application/octet-stream")
     if clean.isEmpty then Left("ファイルの中身（base64）が空です")
     else if clean.length.toLong * 3 / 4 > maxBytes + 2 then Left(s"ファイルが大きすぎます（上限 ${maxBytes / 1024 / 1024}MB）")
@@ -154,9 +165,13 @@ object McpCaller {
         case None => Left("ファイルの中身を base64 として読めません")
         case Some(bs) if bs.isEmpty => Left("ファイルの中身（base64）が空です")
         case Some(bs) if bs.length > maxBytes => Left(s"ファイルが大きすぎます（上限 ${maxBytes / 1024 / 1024}MB）")
-        case Some(bs) => Right(FileData(fileName, ct, bs))
+        case Some(bs) => Right(FileData(baseName(name), ct, bs))
       }
   }
+
+  /** ファイル名（パスの部分と制御文字を除く. 空なら file）. */
+  def baseName(name: String): String =
+    name.split("[/\\\\]").lastOption.map(_.filterNot(_.isControl).trim).filter(_.nonEmpty).getOrElse("file")
 
   def jsonRequest(method: Method, uri: Uri, body: Option[Json]): Request[IO] = {
     val req = Request[IO](method, uri)

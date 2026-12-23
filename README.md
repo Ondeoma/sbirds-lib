@@ -20,6 +20,17 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.54（MCP のツールで大きなファイルを上げる）
+
+- `sbirds.mcp.McpUploads`: ファイルを上げるツールの共通の部品。渡し方は 2 つ。
+  - `data` に base64（小さなファイル。中身が AI の文脈を通るので、数十 KB まで）。
+  - `data` を省くと、期限付き（15 分）の券と curl を返す。AI がそれを実行して `PUT /mcp/uploads` に送る（中身は文脈を通らない）。
+  - 券（`X-Upload-Ticket`）は、送り先・ファイル名・期限・呼び出し元の Authorization を `SecretBox` で暗号化したもの。サーバーに状態を持たない。
+    権限は、受けたときに REST の側でもう一度確かめる。期限の間は同じ送り先に何度でも使える。
+  - 組み込み: `McpServer.routes(host) <+> uploads.routes`。全体の本文の上限（`BodyLimit`）では、`/mcp` に `McpCaller.MaxBodyBytesWithFiles`、
+    `/mcp/uploads` にファイルの上限を許す。前段のリバースプロキシの本文の上限にも注意する。
+- `McpCaller.uploadStream`・`putStream`: 中身をメモリに溜めずに、内部の REST に送る。
+
 ### v0.5.40（絵文字 1 つの判定）
 
 - `sbirds.shared.Emoji.isOne`: 絵文字 1 つか（肌の色・ZWJ でつないだもの・旗・キーキャップを含む. 文字を混ぜたもの・2 つ並べたものは断る）。
