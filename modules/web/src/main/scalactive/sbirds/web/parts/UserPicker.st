@@ -18,7 +18,9 @@ case class Props(search: String => Future[List[Person]],
                  combo: Boolean = false,
                  small: Boolean = false)
 
-case class State(q: RV[String], found: RV[List[Person]], open: RV[Boolean], active: RV[Int], search: DebouncedFn[String], latest: LatestFn)
+// opts は Combo に渡す候補. 描画のたびに作ると、候補が届くたびに Combo が作り直されて入力した文字が消えるので、ここで1回だけ作る.
+case class State(q: RV[String], found: RV[List[Person]], open: RV[Boolean], active: RV[Int], search: DebouncedFn[String], latest: LatestFn,
+                 opts: CRV[List[Opt]])
 
 def initState(props: Props) = {
   val found = RV(List.empty[Person])
@@ -27,8 +29,11 @@ def initState(props: Props) = {
   val latest = useLatest()
   // 打ち終えてから探す（古い応答は捨てる）
   val search = useDebounce[String](props.delay)(q => latest(props.search(q)).foreach { ps => found := ps; active := -1; open := true })
-  State(RV(""), found, open, active, search, latest)
+  State(RV(""), found, open, active, search, latest,
+    found.mapC(ps => allowed(props, ps).map(p => Opt(p.id, p.name, user = Some(p), hint = props.hint(p)))))
 }
+
+def allowed(props: Props, ps: List[Person]): List[Person] = ps.filterNot(p => props.exclude.contains(p.id))
 
 def typed(s: State, v: String): Unit = {
   s.q := v
@@ -39,7 +44,7 @@ def typed(s: State, v: String): Unit = {
   } else s.search(v.trim)
 }
 
-def candidates(s: State, props: Props) = s.found.mapC(_.filterNot(p => props.exclude.contains(p.id)))
+def candidates(s: State, props: Props) = s.found.mapC(allowed(props, _))
 
 def pick(s: State, props: Props, p: Person): Unit = {
   props.onPick(p)
@@ -64,13 +69,12 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
 def items(s: State, props: Props) = computed { val a = s.active.v; candidates(s, props).v.zipWithIndex.map((p, i) => (p, i == a)) }
 
 // Combo で出すとき
-def opts(s: State, props: Props) = candidates(s, props).mapC(_.map(p => Opt(p.id, p.name, user = Some(p), hint = props.hint(p))))
 def query(s: State, q: String): Unit = s.search(q.trim)
 def chosen(s: State, props: Props, id: String): Unit = s.found.v.find(_.id == id).foreach(pick(s, props, _))
 </script>
 
 <template>
-  <Combo v-if="props.combo" :live="Some(opts(s, props))" :keep="false" :filter="false" :small="props.small" :placeholder="props.placeholder"
+  <Combo v-if="props.combo" :live="Some(s.opts)" :keep="false" :filter="false" :small="props.small" :placeholder="props.placeholder"
     :onQuery="q => query(s, q)" :onChange="v => chosen(s, props, v)" />
   <div v-else class="picker">
     <input type="text" :value="s.q" :placeholder="props.placeholder" autocomplete="off" v-focus="props.autofocus"
