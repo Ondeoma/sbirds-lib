@@ -801,6 +801,8 @@ object Fmt { export sbirds.web.Dates.{ago, dateTime}; … }
 | `Dialog`・`parts.DialogHost` | 確認・入力・選択（`confirm`・`prompt(danger, placeholder)`・`choose(radio, onCancel)`・`alert`） |
 | `LeaveGuard.install(dirty)` | 保存していない変更があるときに、画面を移る・閉じる前に確かめる |
 | `SaveBar.install()` | 保存の帯（`<div class="savebar">`）を画面の下に浮かべ、入力すると「未保存の変更があります」と出す。⌘S・Ctrl+S で、保存の帯か、ダイアログの保存のボタン列（`save-actions`）を持つフォームを送る。スタイルも入れる（起動のときに 1 回呼ぶ） |
+| `ScreenCapture.pick(Prefs, 映像の条件)(f)`・`watchFrames` | 画面共有で取り込む画面を選んでもらう。Mac では、この端末で初めて使う前に OS の許可を説明する。許可が無い・音を取り込めないときは直し方とやり直すボタンを出し、始まっても映像が届かない・真っ暗なら本人に知らせる |
+| `Platform.mac`・`apple` | パソコンの Mac か・Apple の端末か（キーの表記に使う） |
 | `parts.Avatar`・`parts.Combo`・`Person`・`Opt` | 人のアイコン、オートコンプリート（`onQuery`・`filter = false` でサーバーの検索にも使える） |
 | `parts.UserPicker`・`PeopleSearch` | 人を探して選ぶ（`search: String => Future[List[Person]]`。`PeopleSearch` を使うと、選んだ Person から元の値を引ける。`combo` で Combo の見た目） |
 | `parts.EmojiPicker`・`CustomEmojis`・`EmojiSearch` | リアクションの絵文字（分類は `categories` で渡す）とカスタム絵文字（/api/emoji）。上の欄で、日本語・英語の名前で探せる（名前は Unicode CLDR の注釈。`EmojiNameData` は `tools/emoji-names.mjs` で作る） |

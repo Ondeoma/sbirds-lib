@@ -78,7 +78,7 @@ body:has(.savebar) .toasts { bottom: 5rem; }
     val style = dom.document.createElement("style")
     style.textContent = css
     dom.document.head.insertBefore(style, dom.document.head.firstChild)
-    if (dom.window.navigator.userAgent.contains("Mac")) dom.document.documentElement.setAttribute("data-mac", "")
+    if (Platform.apple) dom.document.documentElement.setAttribute("data-mac", "")
 
     val mark: js.Function1[dom.Event, Unit] = e => formOf(e.target).filter(hasBar).foreach(_.classList.add("dirty"))
     dom.document.addEventListener("input", mark, true)
