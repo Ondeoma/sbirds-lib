@@ -22,7 +22,7 @@ object MarkdownParse {
 
   /** 見出し。末尾の「 ###」は正規表現ではなく後から除く（遅延一致と空白の組み合わせは、長い行で二乗の時間がかかるため） */
   private object Heading {
-    private val Re = """^ {0,3}(#{1,6})(?:[ \t]+(.*))?$""".r
+    private val Re = """^ {0,3}(#{1,6})(?:[ \t]++(.*))?$""".r
     def unapply(l: String): Option[(String, String)] = l match {
       case Re(hs, rest) =>
         val t = Option(rest).getOrElse("").trim
@@ -34,12 +34,19 @@ object MarkdownParse {
   }
   private val Fence = """^ {0,3}(`{3,}|~{3,})[ \t]*([^`\s]*).*$""".r
   private val Quote = """^ {0,3}> ?(.*)$""".r
-  private val Bullet = """^( *)([-*+])[ \t]+(.*)$""".r
-  private val Ordered = """^( *)(\d{1,9})[.)][ \t]+(.*)$""".r
-  private val Task = """^\[([ xX])\][ \t]+(.*)$""".r
+  private val Bullet = """^( *)([-*+])[ \t]++(.*)$""".r
+  private val Ordered = """^( *)(\d{1,9})[.)][ \t]++(.*)$""".r
+  private val Task = """^\[([ xX])\][ \t]++(.*)$""".r
   private val ImageAlone = """^ *!\[([^\]]*)\]\(([^)\s]+)(?: +"[^"]*")?\) *$""".r
 
   private def blank(l: String) = l.trim.isEmpty
+
+  /** 正規表現の「.」が一致しない行の区切り（CR・NEL・LS・PS）. 残すと行の途中で一致が切れて後戻りが起き、長い行で二乗の時間がかかる */
+  private val LineBreaks = "\r\n|[\r\u0085\u2028\u2029]".r
+
+  /** 表の列とセルの数の上限. 1 行だけ列が多い表で、全部の行を埋めてメモリを使い切らせない */
+  private val MaxColumns = 100
+  private val MaxCells = 20000
 
   // 区切り線と表の区切り行は正規表現を使わずに判定する
   // （Java の正規表現はグループの繰り返しを再帰で処理するため、長い行で StackOverflowError になる）
@@ -63,7 +70,8 @@ object MarkdownParse {
    * mermaid: 「```mermaid」を mermaid の図のノードにする（エディタに図のノードがあるサービスだけ. 無ければ言語 mermaid のコード）。
    */
   def blocks(markdown: String, mermaid: Boolean = false, inline: String => Vector[Json] = inlines): Vector[Json] = {
-    val bs = parseBlocks(markdown.replace("\r\n", "\n").replace("\t", "    ").split("\n", -1).toVector, 0, inline)
+    val bs =
+      parseBlocks(LineBreaks.replaceAllIn(markdown, "\n").replace("\t", "    ").split("\n", -1).toVector, 0, inline)
     if mermaid then bs else bs.map(noMermaid)
   }
 
@@ -135,8 +143,15 @@ object MarkdownParse {
         case _ if tableStart(i) =>
           val rows = ArrayBuffer(cells(l))
           i += 2
-          while i < lines.size && !blank(lines(i)) && lines(i).contains('|') do { rows += cells(lines(i)); i += 1 }
-          val w = rows.map(_.size).max
+          // 列の数はいちばん多い行に合わせる（足りないセルは空）. 上限を超えた分の行は表に入れず、段落にする
+          var w = math.min(rows.head.size, MaxColumns)
+          var more = true
+          while more && i < lines.size && !blank(lines(i)) && lines(i).contains('|') do {
+            val r = cells(lines(i))
+            val nw = math.max(w, math.min(r.size, MaxColumns))
+            if (rows.size + 1L) * nw <= MaxCells then { rows += r; w = nw; i += 1 }
+            else more = false
+          }
           out += node("table")(rows.toVector.zipWithIndex.map {
             (r, ri) =>
               node("tableRow")((0 until w).toVector.map { ci =>

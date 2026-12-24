@@ -1,5 +1,5 @@
 <script lang="scala">
-import sbirds.web.{Dom, Opt, Person}
+import sbirds.web.{Opt, Person}
 import org.scalajs.dom
 
 import scala.concurrent.Future
@@ -57,7 +57,7 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
   val k = e.asInstanceOf[dom.KeyboardEvent]
   val list = candidates(s, props).v
   // 変換を確定する Enter などは、選ぶ操作にしない
-  if (!Dom.composing(e)) k.key match {
+  k.key match {
     case "ArrowDown" if list.nonEmpty => k.preventDefault(); s.open := true; s.active := math.min(s.active.v + 1, list.size - 1)
     case "ArrowUp" if list.nonEmpty   => k.preventDefault(); s.active := math.max(s.active.v - 1, 0)
     // 上下キーで選んでいなければ、最初の候補
@@ -78,7 +78,7 @@ def chosen(s: State, props: Props, id: String): Unit = s.found.v.find(_.id == id
     :onQuery="q => query(s, q)" :onChange="v => chosen(s, props, v)" />
   <div v-else class="picker">
     <input type="text" :value="s.q" :placeholder="props.placeholder" autocomplete="off" v-focus="props.autofocus"
-      @input="typed(s, Dom.value(event))" @focus="s.open := true" @blur="s.open := false" @keydown="key(s, props, event)">
+      @input="typed(s, event.value)" @focus="s.open := true" @blur="s.open := false" @keydown.noime="key(s, props, event)">
     <div v-if="s.open" class="list">
       <a v-for="x in items(s, props)" :key="x._1.id" href="#" :class='if (x._2) "item on" else "item"' @mousedown.prevent="pick(s, props, x._1)">
         <Avatar :user="Some(x._1)" :size="22" /><span class="grow">{{ x._1.name }}</span><span class="muted small">{{ props.hint(x._1) }}</span>

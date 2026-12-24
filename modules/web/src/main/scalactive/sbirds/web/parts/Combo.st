@@ -1,5 +1,5 @@
 <script lang="scala">
-import sbirds.web.{Dom, Opt}
+import sbirds.web.Opt
 import org.scalajs.dom
 
 import scala.scalajs.js
@@ -117,7 +117,7 @@ def key(s: State, props: Props, e: dom.Event): Unit = {
   val k = e.asInstanceOf[dom.KeyboardEvent]
   val list = filtered(s, props).v
   // 変換を確定する Enter などは、選ぶ操作にしない
-  if (!Dom.composing(e)) k.key match {
+  k.key match {
     case "ArrowDown" => k.preventDefault(); if (!s.open.v) openList(s, props) else s.active := math.min(list.size - 1, s.active.v + 1)
     case "ArrowUp"   => k.preventDefault(); s.active := math.max(0, s.active.v - 1)
     case "Enter"     => k.preventDefault(); if (s.open.v) list.lift(s.active.v).foreach(choose(s, props, _)) else openList(s, props)
@@ -145,7 +145,7 @@ def swatch(o: Opt): String = s"background:${o.color}"
       <span class="dot" :style="selColor(s, props)"></span>{{ selIcon(s, props) }}<template v-for="u in selUser(s, props)"><Avatar :user="Some(u)" :size="18" /></template>
     </span>
     <input ref="s.input" type="text" :value="shown(s, props)" :placeholder="props.placeholder" :disabled="props.disabled" autocomplete="off"
-      @focus="openList(s, props)" @click="openList(s, props)" @input="typed(s, props, Dom.value(event))" @keydown="key(s, props, event)">
+      @focus="openList(s, props)" @click="openList(s, props)" @input="typed(s, props, event.value)" @keydown.noime="key(s, props, event)">
     <span class="caret">▾</span>
     <div v-if="s.open" class="list" :style="s.pos">
       <div v-for="oi in indexed(s, props)" :class="itemClass(s, oi._2)" @mousedown.prevent="choose(s, props, oi._1)">

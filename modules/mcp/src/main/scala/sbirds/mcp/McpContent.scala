@@ -9,7 +9,7 @@ import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
 import java.nio.charset.{CharacterCodingException, CodingErrorAction, StandardCharsets}
 import java.nio.ByteBuffer
 import java.util.Base64
-import javax.imageio.ImageIO
+import javax.imageio.{ImageIO, ImageReader}
 
 /**
  * ツールの結果の中身（MCP の content の要素）. 文字（text）のほか、添付ファイルを連携先（Claude など）が読める形にする.
@@ -31,6 +31,9 @@ object McpContent {
   /** 画像を渡すときの上限（元の大きさ. base64 で 4/3 倍になる）と、縮めるときの長い辺の画素数. */
   val MaxImageBytes: Int = 3 * 1024 * 1024
   val MaxImageSide: Int = 1568
+
+  /** 開く画像の画素数の上限（小さなファイルでも、広げると大きなメモリを使う画像がある）. */
+  val MaxImagePixels: Long = 100_000_000L
 
   /** 文字のファイルとして渡す上限（文字数. 超えた分は省く）と、そのほかのファイルを埋め込む上限（バイト）. */
   val MaxTextChars: Int = 200_000
@@ -147,18 +150,38 @@ object McpContent {
         )
       )
 
+  /** 画像の読み手で読む（種類が分からなければ None）. */
+  private def reading[A](bs: Array[Byte])(f: ImageReader => A): Option[A] = {
+    val in = ImageIO.createImageInputStream(new ByteArrayInputStream(bs))
+    try {
+      val rs = ImageIO.getImageReaders(in)
+      Option.when(rs.hasNext)(rs.next()).map { r =>
+        try { r.setInput(in, true, true); f(r) }
+        finally r.dispose()
+      }
+    } finally in.close()
+  }
+
+  /** 画像を開く. 大きいもの（長い辺 side）は、縮めた後の 2 倍くらいになるように間引いて読む（全部を広げるとメモリを使いすぎる）. */
+  private def decode(bs: Array[Byte], side: Int): Option[BufferedImage] = scala.util.Try(reading(bs) { r =>
+    val p = r.getDefaultReadParam
+    val step = math.max(1, side / (MaxImageSide * 2))
+    p.setSourceSubsampling(step, step, 0, 0)
+    r.read(0, p)
+  }).toOption.flatten
+
   /**
    * 画像を連携先が受け取れる大きさにする（MaxImageBytes 以下で、長い辺が MaxImageSide 以下なら、そのまま）.
-   * 大きければ縮め、PNG・GIF は PNG、ほかは JPEG にする. 縮めても収まらない・読めない（webp など）なら None.
+   * 大きければ縮め、PNG・GIF は PNG、ほかは JPEG にする. 縮めても収まらない・読めない（webp など）・画素が多すぎるなら None.
    */
   def fitImage(bs: Array[Byte], ct: String): Option[(Array[Byte], String)] = {
     // 画面の無いサーバーで、描くときに表示の仕組みを探さない
     if System.getProperty("java.awt.headless") == null then System.setProperty("java.awt.headless", "true")
-    val img = scala.util.Try(Option(ImageIO.read(new ByteArrayInputStream(bs)))).toOption.flatten
-    val small = img.forall(i => math.max(i.getWidth, i.getHeight) <= MaxImageSide)
+    val dims = scala.util.Try(reading(bs)(r => (r.getWidth(0), r.getHeight(0)))).toOption.flatten
+    val small = dims.forall((w, h) => math.max(w, h) <= MaxImageSide)
     if bs.length <= MaxImageBytes && small then Some((bs, ct))
     else
-      img.flatMap { i =>
+      dims.filter((w, h) => w.toLong * h <= MaxImagePixels).flatMap((w, h) => decode(bs, math.max(w, h))).flatMap { i =>
         val scale = math.min(1.0, MaxImageSide.toDouble / math.max(i.getWidth, i.getHeight))
         val (w, h) = (math.max(1, (i.getWidth * scale).round.toInt), math.max(1, (i.getHeight * scale).round.toInt))
         def encode(format: String, alpha: Boolean): Array[Byte] = {

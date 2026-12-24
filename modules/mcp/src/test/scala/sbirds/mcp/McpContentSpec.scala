@@ -49,6 +49,17 @@ class McpContentSpec extends CatsEffectSuite {
     assert(cs.head.hcursor.get[String]("text").toOption.get.contains("縮めました"))
   }
 
+  test("画像: 画素が多すぎるものは、広げずに断る（ファイルは小さくても、広げると大きなメモリを使う）") {
+    // 1x1 の PNG の IHDR の幅・高さ（と CRC）を書き換えて、60000x60000 と名乗らせる
+    val bs = png(1, 1)
+    val b = java.nio.ByteBuffer.wrap(bs)
+    b.putInt(16, 60000).putInt(20, 60000)
+    val crc = new java.util.zip.CRC32()
+    crc.update(bs, 12, 17)
+    b.putInt(29, crc.getValue.toInt)
+    assertEquals(McpContent.fitImage(bs, "image/png"), None)
+  }
+
   test("文字: 配信の種類が octet-stream でも、拡張子で文字のファイルとみなし、本文を text で返す") {
     val cs = McpContent.file(
       McpCaller.FileData("メモ.md", "application/octet-stream", "# 見出し\n本文".getBytes(StandardCharsets.UTF_8)),

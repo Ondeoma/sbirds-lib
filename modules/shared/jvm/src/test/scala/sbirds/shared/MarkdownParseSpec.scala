@@ -136,4 +136,27 @@ class MarkdownParseSpec extends FunSuite {
       )
     )
   }
+
+  test("長い行・行の区切りの変わり種・列の多い表でも、時間とメモリを使いすぎない") {
+    import scala.concurrent.duration.*
+    val pad = " " * 60000
+    val t0 = System.nanoTime()
+    for {
+      head <- List("#", "-", "1.", "- [ ]")
+      sep <- List("\r", "\u0085", "\u2028", "\u2029")
+    } MarkdownParse.blocks(s"$head$pad${sep}x")
+    val wide = "|" + "a|" * 20000
+    val out = MarkdownParse.blocks("|a|\n|-|\n" + wide + "\n" + "|a|\n" * 20000)
+    val took = (System.nanoTime() - t0).nanos
+    assert(took < 20.seconds, took)
+    val rows = out.head.hcursor.downField("content").focus.flatMap(_.asArray).get
+    val cols = rows.head.hcursor.downField("content").focus.flatMap(_.asArray).get.size
+    assertEquals(cols, 100)
+    assert(rows.size * cols <= 20000, rows.size)
+  }
+
+  test("CR だけの改行も改行として読む. 見出しより列の多い行は、そのまま残す") {
+    assertEquals(MarkdownParse.blocks("# 題\r- a\r- b"), MarkdownParse.blocks("# 題\n- a\n- b"))
+    assert(MarkdownParse.blocks("|a|\n|-|\n|1|2|").head.noSpaces.contains("\"2\""))
+  }
 }

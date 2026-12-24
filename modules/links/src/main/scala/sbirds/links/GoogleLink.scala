@@ -165,7 +165,9 @@ final class GoogleLink(val cfg: GoogleConfig,
                 c.get[String]("refresh_token").toOption.filter(_.nonEmpty),
                 now + c.get[Long]("expires_in").getOrElse(3600L) * 1000
               )
-            case None => GoogleLink.Token.Rejected
+            // 断られたのは invalid_grant（取り消された・期限切れ）だけ. Google の側の不調や、こちらの設定の誤りで連携を消さない
+            case None if c.get[String]("error").contains("invalid_grant") => GoogleLink.Token.Rejected
+            case None => GoogleLink.Token.Unreachable(new Exception(s"token endpoint: ${r.status.code}"))
           }
         }
       ).timeout(15.seconds).handleError(GoogleLink.Token.Unreachable(_))

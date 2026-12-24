@@ -106,7 +106,7 @@ class GateSpec extends CatsEffectSuite {
     for {
       gate <- Deferred[IO, Unit]
       running <- List.fill(2)(f.guard("a")(IO.pure("busy"))(gate.get.as("ok")).start).sequence
-      _ <- IO.cede.replicateA_(10)
+      _ <- (IO.cede *> f.inUse("a")).iterateUntil(_ == 2)
       _ <- f.guard("a")(IO.pure("busy"))(IO.pure("ok")).map(assertEquals(_, "busy"))
       _ <- f.tryRun("b")(IO.pure("ok")).map(assertEquals(_, Some("ok")))
       _ <- gate.complete(())

@@ -3,8 +3,14 @@ package sbirds.net
 import java.net.{InetAddress, InetSocketAddress, Socket, SocketAddress}
 
 /** 決まった IP へつなぐソケット（connect に渡された名前の IP は使わない）. */
-final class PinnedSocketFactory(ip: InetAddress, connectTimeoutMs: Int = 15000) extends javax.net.SocketFactory {
-  private def pinned(): Socket = new Socket {
+final class PinnedSocketFactory(ip: InetAddress, connectTimeoutMs: Int = 15000, opened: Socket => Unit = _ => ())
+  extends javax.net.SocketFactory {
+  private def pinned(): Socket = {
+    val s = socket()
+    opened(s)
+    s
+  }
+  private def socket(): Socket = new Socket {
     override def connect(ep: SocketAddress, timeout: Int): Unit = ep match {
       case a: InetSocketAddress => super.connect(new InetSocketAddress(ip, a.getPort), timeout)
       case _ => throw new java.io.IOException("unsupported address")

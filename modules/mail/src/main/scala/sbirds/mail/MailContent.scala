@@ -95,22 +95,25 @@ object LineDiff {
   /** 変わったところから context 行より離れた、同じ行の続きを Skip にまとめる. */
   private def collapse(ops: List[Op], context: Int): List[Op] = {
     val v = ops.toVector
-    val changed = v.indices.filter(i => !v(i).isInstanceOf[Op.Same]).toSet
-    if changed.isEmpty then Nil
+    val changed = v.map(!_.isInstanceOf[Op.Same])
+    if !changed.contains(true) then Nil
     else {
-      val keep = v.indices.map(i => changed.exists(c => math.abs(c - i) <= context)).toVector
+      // いちばん近い変更行までの距離（前から・後ろからの 2 回で求める. 行の数に比例する時間）
+      val far = v.size + context + 1
+      def distance(flags: Vector[Boolean]) = flags.scanLeft(far)((d, c) => if c then 0 else d + 1).tail
+      val keep = distance(changed).zip(distance(changed.reverse).reverse).map((a, b) => math.min(a, b) <= context)
       val res = List.newBuilder[Op]
-      var skipped = List.empty[Op]
+      var skipped = 0
       // 省くのが 1 行だけなら、省かずに出す
-      def flush(): Unit = {
-        if skipped.size == 1 then res ++= skipped else if skipped.nonEmpty then res += Op.Skip(skipped.size)
-        skipped = Nil
+      def flush(i: Int): Unit = {
+        if skipped == 1 then res += v(i - 1) else if skipped > 1 then res += Op.Skip(skipped)
+        skipped = 0
       }
       v.indices.foreach { i =>
-        if keep(i) then { flush(); res += v(i) }
-        else skipped = skipped :+ v(i)
+        if keep(i) then { flush(i); res += v(i) }
+        else skipped += 1
       }
-      flush()
+      flush(v.size)
       res.result()
     }
   }

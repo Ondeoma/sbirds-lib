@@ -173,9 +173,12 @@ object NetGuard {
   /**
    * 決まった IP へつなぐソケットの工場（JavaMail など、javax.net.SocketFactory を受け取るライブラリ向け）.
    * resolve / pick で確かめたアドレスを渡す（connect に渡された名前は引き直さない）.
+   * opened には作ったソケットを渡す（時間を超えた処理を、外から接続を閉じて止めるとき）.
    */
-  def socketFactory(ip: InetAddress, connectTimeoutMs: Int = 15000): javax.net.SocketFactory =
-    new PinnedSocketFactory(ip, connectTimeoutMs)
+  def socketFactory(ip: InetAddress,
+                    connectTimeoutMs: Int = 15000,
+                    opened: java.net.Socket => Unit = _ => ()): javax.net.SocketFactory =
+    new PinnedSocketFactory(ip, connectTimeoutMs, opened)
 
   private def bare(host: String): String = host.stripPrefix("[").stripSuffix("]").toLowerCase
 }

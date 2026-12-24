@@ -10,11 +10,15 @@ SHARED_SCRIPTS="lib.sh dev-restart.sh dist.sh"
 #   <ひな形>|<配る先（リポジトリの直下から）>|<配る先の行を残す行の先頭（; 区切り）>|<配らないリポジトリ（空白区切り）>
 # ひな形の中の @SERVICE@ はリポジトリの名前に置き換える.「行を残す」は、サービスごとに違う行（sw.js の SKIP など）を配る先のまま保つ.
 # 配る先のファイルが無いリポジトリには配らない（その仕組みを使っていない）.
-SHARED_FILES='logback.xml|modules/app/src/main/resources/logback.xml||skorimako
+SHARED_FILES='logback.xml|modules/app/src/main/resources/logback.xml||skorimako skawau
 sw.js|frontend/public/sw.js|const CACHE = ;const SKIP = |
 vite-scalajs.js|frontend/vite-scalajs.js||
 ha-up.sh|scripts/ha-up.sh||
-haproxy.cfg|deploy/docker/haproxy.cfg||skorimako skereru stiti skotare skakapo'
+haproxy.cfg|deploy/docker/haproxy.cfg||skorimako skereru stiti skotare skakapo
+editor-base.js|frontend/src/editor-base.js||
+editor-base.css|frontend/src/editor-base.css||
+lowlight.js|frontend/src/lowlight.js||
+langs.js|frontend/src/langs.js||spiwakawaka'
 
 usage() {
   cat <<'USAGE'
@@ -29,7 +33,8 @@ usage() {
                       JOBS 本（既定 6）ずつ並べて流す（ログは $TMPDIR/sbirds-test.*/）. --changed は未コミット・
                       未プッシュの変更があるものだけを流す（sbirds-lib に変更があれば全部）
   sync-scripts        sbirds-lib/scripts の共通スクリプトと、sbirds-lib/templates の共通ファイル
-                      （logback.xml・sw.js・vite-scalajs.js・ha-up.sh・haproxy.cfg）を各リポジトリに配る
+                      （logback.xml・sw.js・vite-scalajs.js・ha-up.sh・haproxy.cfg・skea と stui のエディタの
+                      editor-base.js/css・lowlight.js・langs.js）を各リポジトリに配る
   check-scripts       各リポジトリの共通スクリプト・共通ファイルが sbirds-lib と同じか確かめる（違えば終了コード 1）
   lib-version         各リポジトリが参照している sbirds-lib のタグを一覧する
   lib-bump <タグ>     各リポジトリの build.sbt の sbirds-lib の参照を <タグ> に書き換える（コミットはしない）

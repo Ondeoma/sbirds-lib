@@ -69,6 +69,8 @@ class MailContentSpec extends munit.FunSuite {
       )
     )
     assertEquals(LineDiff("同じ", "同じ"), Nil)
+    // 後ろの 1 行だけの省略は、省かずに出す
+    assertEquals(LineDiff("1\n2\n3\n4", "x\n2\n3\n4").last, Same("4"))
   }
 
   test("変更: 短い値は「前 → 後」、長い値は行の差分. 値はエスケープし、空は（なし）") {

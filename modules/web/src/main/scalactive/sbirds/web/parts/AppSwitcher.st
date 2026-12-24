@@ -28,12 +28,10 @@ def toggle(s: State): Unit = {
 }
 def fit(s: State): Unit = nextTick().foreach(_ => if (s.open.v) s.panel.foreach(Dom.keepInside))
 def mounted(s: State): Unit = useEventListener[dom.Event](dom.window, "resize")(_ => fit(s))
-def key(s: State, e: dom.Event): Unit =
-  if (e.asInstanceOf[dom.KeyboardEvent].key == "Escape") s.open := false
 </script>
 
 <template>
-  <div v-if="shown.v" class="app-switcher" @keydown="key(s, event)">
+  <div v-if="shown.v" class="app-switcher" @keydown.esc="s.open := false">
     <button type="button" class="as-btn" title="アプリを切り替える" aria-label="アプリを切り替える" @click="toggle(s)">
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><g fill="currentColor">
         <circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/>

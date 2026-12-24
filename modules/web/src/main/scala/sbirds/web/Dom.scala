@@ -2,23 +2,19 @@ package sbirds.web
 
 import org.scalajs.dom
 
-import scala.scalajs.js
-
 /** DOM のイベント・クリップボード・ファイルの補助. */
 object Dom {
 
-  /** 入力欄（input・select・textarea）の値. */
-  def value(e: dom.Event): String = e.target.asInstanceOf[js.Dynamic].value.asInstanceOf[String]
+  def stop(e: dom.Event): Unit = e.stopPropagation()
 
-  /**
-   * 日本語などの変換中のキーか（変換を確定する Enter など）. 候補の選択・送信に使わないこと.
-   * Safari は確定の Enter で isComposing を false にするため、keyCode 229 でも見分ける.
-   */
-  def composing(e: dom.Event): Boolean =
-    e.asInstanceOf[js.Dynamic].isComposing.asInstanceOf[js.UndefOr[Boolean]].getOrElse(false) ||
-      e.asInstanceOf[dom.KeyboardEvent].keyCode == 229
+  /** 入力欄の文字をすべて選ぶ（コピーしやすく）. */
+  def selectAll(e: dom.Event): Unit = e.target.asInstanceOf[dom.HTMLInputElement].select()
 
-  def checked(e: dom.Event): Boolean = e.target.asInstanceOf[dom.HTMLInputElement].checked
+  /** ドラッグされているのが（ブラウザの外からの）ファイルか. */
+  def hasFiles(e: dom.Event): Boolean = {
+    val dt = e.asInstanceOf[dom.DragEvent].dataTransfer
+    dt != null && dt.types.toList.contains("Files")
+  }
 
   /** 入力欄（input・textarea・select・contenteditable）で打っている最中か（ショートカットを無視するため）. */
   def isTyping(e: dom.Event): Boolean = e.target match {
