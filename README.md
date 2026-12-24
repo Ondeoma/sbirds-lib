@@ -20,6 +20,11 @@ lazy val libObserve = ProjectRef(sbirdsLib, "observe")
 
 参照を上げるサービスが気にすること（API の形は変えていない。既定の挙動だけが変わる）。
 
+### v0.5.55（アプリの切り替えの一覧を画面に収める）
+
+- `parts/AppSwitcher.st`: 一覧が画面からはみ出す分を、横にずらす（狭ければ幅も縮める）。ボタンが画面の左のほうにあるときは `:left="true"` にする。
+- `sbirds.web.Dom.keepInside(el)`: 開いた一覧などを画面の内側に収める（`parts/EmojiPicker.st` から移した）。
+
 ### v0.5.54（MCP のツールで大きなファイルを上げる）
 
 - `sbirds.mcp.McpUploads`: ファイルを上げるツールの共通の部品。渡し方は 2 つ。

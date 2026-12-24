@@ -43,6 +43,28 @@ object Dom {
     limit - bottom
   }
 
+  /**
+   * 開いた一覧などを、画面と、はみ出しを隠す親（スレッドの欄など）の内側に収める（狭ければ幅を縮め、横にずらす）.
+   * 何度呼んでもよい（画面の幅が変わったときは、もう一度呼ぶ）.
+   */
+  def keepInside(el: dom.HTMLElement): Unit = {
+    val margin = 4.0
+    el.style.width = ""
+    el.style.transform = ""
+    val (lo, hi) = Iterator.iterate(el.parentElement)(_.parentElement).takeWhile(_ != null)
+      .filter(p => dom.window.getComputedStyle(p).overflowX != "visible")
+      .map(_.getBoundingClientRect())
+      .foldLeft((0.0, dom.document.documentElement.clientWidth.toDouble)) {
+        case ((l, h), r) => (math.max(l, r.left), math.min(h, r.right))
+      }
+    val room = hi - lo - margin * 2
+    if (room > 0 && el.getBoundingClientRect().width > room) el.style.width = s"${room}px"
+    val r = el.getBoundingClientRect()
+    val dx =
+      if (r.left < lo + margin) lo + margin - r.left else if (r.right > hi - margin) hi - margin - r.right else 0.0
+    if (dx != 0) el.style.transform = s"translateX(${dx}px)"
+  }
+
   /** クリップボードに写し、お知らせを出す. */
   def copy(text: String, message: String = "コピーしました"): Unit = {
     dom.window.navigator.clipboard.writeText(text)

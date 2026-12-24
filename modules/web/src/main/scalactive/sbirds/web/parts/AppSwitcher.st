@@ -1,13 +1,15 @@
 <script lang="scala">
-import sbirds.web.{AppNames, Formats, Sso, SsoApp}
+import sbirds.web.{AppNames, Dom, Formats, Sso, SsoApp}
+import org.scalajs.dom
+import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
 // ヘッダーに置く、アプリの切り替え（sruru のポータルと同じアプリの一覧. sruru の SSO でつながっているので、選ぶとそのままそのアプリに入れる）.
 // sruru のアカウントを確かめられない（開発用のログインなど）ときと、ほかに開けるアプリが無いときは何も出さない.
 // 見た目はこの部品で持つ.
-// left なら一覧を左寄せで開く（左のサイドバーに置くとき）
+// left なら一覧をボタンの左端にそろえて開く（ボタンが画面の左のほうにあるとき）. どちらでも、画面からはみ出す分はずらす.
 case class Props(left: Boolean = false)
 
-case class State(open: RV[Boolean] = RV(false))
+case class State(open: RV[Boolean] = RV(false), panel: ElementRef[dom.HTMLElement] = ElementRef())
 
 def initState() = State()
 
@@ -19,9 +21,15 @@ def tileClass(a: SsoApp): String = if (a.slug == AppNames.slug) "as-tile here" e
 def hasIcon(a: SsoApp): Boolean = a.iconUrl.isDefined
 def icon(a: SsoApp): String = a.iconUrl.getOrElse("")
 def initial(a: SsoApp): String = Formats.initials(a.name)
-def toggle(s: State): Unit = { if (!s.open.v) Sso.check(); s.open := !s.open.v }
-def key(s: State, e: org.scalajs.dom.Event): Unit =
-  if (e.asInstanceOf[org.scalajs.dom.KeyboardEvent].key == "Escape") s.open := false
+def toggle(s: State): Unit = {
+  if (!s.open.v) Sso.check()
+  s.open := !s.open.v
+  fit(s)
+}
+def fit(s: State): Unit = nextTick().foreach(_ => if (s.open.v) s.panel.foreach(Dom.keepInside))
+def mounted(s: State): Unit = useEventListener[dom.Event](dom.window, "resize")(_ => fit(s))
+def key(s: State, e: dom.Event): Unit =
+  if (e.asInstanceOf[dom.KeyboardEvent].key == "Escape") s.open := false
 </script>
 
 <template>
@@ -33,7 +41,7 @@ def key(s: State, e: org.scalajs.dom.Event): Unit =
         <circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></g></svg>
     </button>
     <div v-if="s.open" class="as-back" @click="s.open := false"></div>
-    <div v-if="s.open" :class='if (props.left) "as-panel left" else "as-panel"'>
+    <div v-if="s.open" ref="s.panel" :class='if (props.left) "as-panel left" else "as-panel"'>
       <div class="as-grid">
         <a v-for="a in apps" :key="a.slug" :href="href(a)" :class="tileClass(a)" :title="a.name">
           <span class="as-icon"><img v-if="hasIcon(a)" :src="icon(a)" alt=""><template v-else>{{ initial(a) }}</template></span>

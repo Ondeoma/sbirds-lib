@@ -23,28 +23,8 @@ def initState(props: Props) = {
 
 def mounted(s: State): Unit = {
   CustomEmojis.load()
-  s.root.foreach(fit)
+  s.root.foreach(Dom.keepInside)
   s.input.foreach(_.focus())
-}
-
-/** 画面と、はみ出しを隠す親（スレッドの欄など）の内側に収める（狭ければ幅を縮め、横にずらす）. */
-def fit(el: dom.HTMLElement): Unit = {
-  val Margin = 4.0
-  var lo = 0.0
-  var hi = dom.window.innerWidth.toDouble
-  var p = el.parentElement
-  while (p != null) {
-    if (dom.window.getComputedStyle(p).overflowX != "visible") {
-      val r = p.getBoundingClientRect()
-      lo = math.max(lo, r.left); hi = math.min(hi, r.right)
-    }
-    p = p.parentElement
-  }
-  val room = hi - lo - Margin * 2
-  if (room > 0 && el.getBoundingClientRect().width > room) el.style.width = s"${room}px"
-  val r = el.getBoundingClientRect()
-  val dx = if (r.left < lo + Margin) lo + Margin - r.left else if (r.right > hi - Margin) hi - Margin - r.right else 0.0
-  if (dx != 0) el.style.transform = s"translateX(${dx}px)"
 }
 
 val Custom = "カスタム"
