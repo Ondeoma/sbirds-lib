@@ -2,6 +2,14 @@
 
 参照を上げるサービスが気にすること。
 
+## v0.5.64（sruru で変えた名前・画像を写す SQL）
+
+- `IdpRevokeSql.update(sub, profile)`: 変更の知らせ（`UserEventHandler.updated`）で、名前・メールアドレス・画像を写す SQL. サービスは
+  `users.updateFromIdp(sub, IdpProfile.of(claims))` → `tx(idp.update(sub, p)).void` だけを書く. `IdpAvatar.Copied` を使うサービスは
+  `copied = true`、確かめ済みのメールアドレスだけを使うサービスは `trustedEmail` を渡す.
+- `sbirds.testkit.IdpUpdatedCheck`: サービスの `IdpUserEvents` が知らせのとおりに値を変えるかの確かめ.
+- `db` が `auth` に依存する（`IdpProfile` を受け取るため）.
+
 ## v0.5.63（sruru で変えた名前・画像を、ログインを待たずに合わせる. 引用の枠の属性）
 
 - `sbirds.auth.IdpProfile.of(claims)`: クレームから名前・メールアドレス・画像などを読む. ログイン（`IdToken`）と同じ読み方なので、

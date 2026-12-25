@@ -4,11 +4,13 @@ import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
+import sbirds.auth.IdpProfile
+import sbirds.shared.AgentAccounts
 
 import java.util.UUID
 
 /**
- * IdP（sruru）で使えなくなった利用者を止める・戻す SQL（各サービスの `UserEventHandler` の DB の部分）.
+ * IdP（sruru）で使えなくなった利用者を止める・戻す、変わった値を写す SQL（各サービスの `UserEventHandler` の DB の部分）.
  * 表と列の名前だけをサービスごとに変える. 名前は Fragment.const でそのまま SQL に埋めるので、コードに書いた定数だけを渡す
  * （外からの値は入れない. 識別子の形でなければ作るときに失敗する）.
  *
@@ -22,7 +24,7 @@ import java.util.UUID
  * @param sessionUser セッションの表の、利用者の ID の列
  * @param revokedAt   IdP で止めた時刻の列
  * @param reason      IdP で止めた理由の列
- * @param touch       止める・戻すときに now() を入れる列（updated_at など. 無ければ None）
+ * @param touch       止める・戻す・値を写すときに now() を入れる列（updated_at など. 無ければ None）
  * @param skip        真なら IdP の利用者として扱わない boolean の列（サービスの利用者など. 止めず、照らし合わせにも入れない）
  */
 final case class IdpRevokeSql(users: String = "app_user",
@@ -63,6 +65,32 @@ final case class IdpRevokeSql(users: String = "app_user",
     (fr"update" ++ c(users) ++ fr"set" ++ c(revokedAt) ++ fr"= null," ++ c(reason) ++ fr"= null" ++ touched ++
       fr"where" ++ c(this.sub) ++ fr"= $sub and" ++ c(revokedAt) ++ fr"is not null returning" ++ c(id))
       .query[UUID].option
+
+  /**
+   * 値が変わった: 名前・メールアドレス・アイコンの URL（name・email・avatar_url の列）を、ログインを待たずに合わせる（`UserEventHandler.updated`）.
+   * 無い値は今のまま. 合わせた人の ID を返す（知らない sub・skip の人・エージェント専用アカウントは何もせず None）.
+   * sruru の picture は画像を変えても同じ URL なので、変わった時刻を版に付ける. http(s) でない picture は使わない.
+   *
+   * @param copied       保存したアイコンの URL を avatar_url に書き込むサービスか（`IdpAvatar.Copied`. idp_avatar_url・avatar_key の列がある）
+   * @param trustedEmail メールアドレスを使ってよいか. false なら、ログインで確かめ済みのものだけを使うサービスと同じく、メールアドレスを外す
+   *                     （メールアドレスから作った名前にも変えない）
+   */
+  def update(sub: String,
+             p: IdpProfile,
+             copied: Boolean = false,
+             trustedEmail: Boolean = true): ConnectionIO[Option[UUID]] = {
+    val picture = p.picture.filter(u => u.startsWith("https://") || u.startsWith("http://"))
+      .map(u => p.updatedAt.fold(u)(IdpAvatar.bust(u, _)))
+    val sets = List(
+      p.name.filter(n => trustedEmail || !p.email.contains(n)).map(v => fr"name = $v"),
+      p.email.map(v => fr"email = ${Option.when(trustedEmail)(v)}"),
+      picture.map(v => if copied then IdpAvatar.Copied.setPicture(fr0"$v::text") else fr"avatar_url = $v")
+    ).flatten
+    if sets.isEmpty || AgentAccounts.isAgent(sub) then none[UUID].pure[ConnectionIO]
+    else
+      (fr"update" ++ c(users) ++ Sql.set(sets) ++ touched ++ fr"where" ++ c(this.sub) ++ fr"= $sub" ++ skipped ++
+        fr"returning" ++ c(id)).query[UUID].option
+  }
 
   /**
    * 照らし合わせ（`UserReconciler`）に渡す sub の一覧（止めた人も含める. 戻すため）. sub の順に並べる.

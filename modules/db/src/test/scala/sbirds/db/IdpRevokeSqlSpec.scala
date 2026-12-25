@@ -6,6 +6,7 @@ import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
+import sbirds.auth.IdpProfile
 
 import java.util.UUID
 
@@ -38,6 +39,8 @@ class IdpRevokeSqlSpec extends munit.FunSuite {
     try {
       (sql"""create table app_user (id uuid primary key, sub text not null unique, disabled boolean not null default false,
                service boolean not null default false, updated_at timestamptz,
+               name text not null default '元の名前', email text default 'old@example.com', avatar_url text,
+               idp_avatar_url text, avatar_key text,
                idp_revoked_at timestamptz, idp_revoked_reason text)""".update.run *>
         sql"create table session (token text primary key, user_id uuid not null references app_user(id))".update.run)
         .transact(xa).unsafeRunSync()
@@ -114,6 +117,55 @@ class IdpRevokeSqlSpec extends munit.FunSuite {
         sql.subs(List("dev:", "bot:"), Some(fr"sub <> 's-b'")).transact(xa).unsafeRunSync(),
         List("s-a", "s-c")
       )
+    }
+  }
+
+  private def profile(name: Option[String] = None, email: Option[String] = None, picture: Option[String] = None) =
+    IdpProfile(name, email, None, picture, Some(java.time.Instant.ofEpochSecond(1700000000L)))
+
+  private def values(xa: Transactor[IO], id: UUID): (String, Option[String], Option[String]) =
+    sql"select name, email, avatar_url from app_user where id = $id"
+      .query[(String, Option[String], Option[String])].unique.transact(xa).unsafeRunSync()
+
+  test("update: ある値だけを写し、画像に版を付ける. 知らない sub・skip の人・エージェントは変えない") {
+    withXa { xa =>
+      val sql = IdpRevokeSql(skip = Some("service"))
+      def run(sub: String, p: IdpProfile, trusted: Boolean = true) =
+        sql.update(sub, p, trustedEmail = trusted).transact(xa).unsafeRunSync()
+      val a = addUser(xa, "s-a")
+      val rest = List(addUser(xa, "s-svc", service = true), addUser(xa, "agent:x"))
+      val pic = Some("https://idp/a")
+      assertEquals(run("s-a", profile(picture = pic)), Some(a))
+      assertEquals(values(xa, a), ("元の名前", Some("old@example.com"), Some("https://idp/a?v=1700000000")))
+      assertEquals(run("s-a", profile(picture = Some("javascript:alert(1)"))), None)
+      run("s-a", profile(Some("新しい名前"), Some("new@example.com")))
+      assertEquals(values(xa, a), ("新しい名前", Some("new@example.com"), Some("https://idp/a?v=1700000000")))
+      // 確かめていないメールアドレスは使わない（そこから作った名前にも変えない）
+      run("s-a", profile(Some("x@example.com"), Some("x@example.com")), trusted = false)
+      assertEquals(values(xa, a)._1 -> values(xa, a)._2, ("新しい名前", None))
+      List("s-svc", "agent:x", "nobody").foreach(s => assertEquals(run(s, profile(Some("x"), None, pic)), None))
+      rest.foreach(id => assertEquals(values(xa, id), ("元の名前", Some("old@example.com"), None)))
+    }
+  }
+
+  test("update（copied）: 保存したアイコンがある人は、連携していなければ avatar_url を変えず idp_avatar_url だけを変える") {
+    withXa { xa =>
+      val a = addUser(xa, "s-a")
+      def urls = sql"select avatar_url, idp_avatar_url from app_user where id = $a"
+        .query[(Option[String], Option[String])].unique.transact(xa).unsafeRunSync()
+      def run() = IdpRevokeSql().update("s-a", profile(picture = Some("https://idp/a")), copied = true)
+        .transact(xa).unsafeRunSync()
+      val idp = Some("https://idp/a?v=1700000000")
+      run()
+      assertEquals(urls, (idp, idp))
+      sql"update app_user set avatar_key = 'k', avatar_url = '/local', idp_avatar_url = null where id = $a".update.run
+        .transact(xa).unsafeRunSync()
+      run()
+      assertEquals(urls, (Some("/local"), idp))
+      IdpAvatar.set(true)
+      try run()
+      finally IdpAvatar.set(false)
+      assertEquals(urls, (idp, idp))
     }
   }
 }

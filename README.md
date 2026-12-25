@@ -589,7 +589,7 @@ Cookie には state の SHA-256 を入れ、callback では code が無くても
 ### IdP で使えなくなった利用者を止める（サービスの組み込み方）
 
 sruru で無効にした・アクセスを許すグループから外した・同意を取り消した・削除した人を、各サービスでも自動で止め、sruru で戻したら自動で戻します。
-知らせ（push）と、取りこぼしの保険の 1 日 1 回の照らし合わせの 2 つで届きます。サービスが書くのは「止める」「戻す」の 2 つの処理だけで、
+知らせ（push）と、取りこぼしの保険の 1 日 1 回の照らし合わせの 2 つで届きます。サービスが書くのは「止める」「戻す」「値を写す」の 3 つの処理だけで、
 その SQL も `IdpRevokeSql` にあるので、サービスに残るのはサービス固有の後始末（接続を切る・監査ログなど）だけです。
 
 | 部品 | 置き場所 | 役目 |
@@ -597,7 +597,7 @@ sruru で無効にした・アクセスを許すグループから外した・�
 | `UserEvents`・`UserEvent` | `auth`（`sbirds.auth`） | `user_update_token` の JWT を確かめて `Updated(sub, claims)` か `Revoked(sub, reason)` にする（typ・iss・aud・exp・events・reason・署名） |
 | `UserEventHandler` | `auth`（`sbirds.auth`） | サービスが実装する: `revoked(sub, reason)`・`restored(sub)`・`updated(sub, claims)`（既定は何もしない） |
 | `IdpDirectory.status`・`IdpStatus` | `auth`（`sbirds.auth`） | `POST {issuer}/api/directory/status` で `Active`・`Revoked(reason)`・`Unknown` を問い合わせる。失敗は Left（空と混ぜない） |
-| `IdpRevokeSql` | `db`（`sbirds.db`） | 止める（`revoke`）・戻す（`restore`）・照らし合わせる sub の一覧（`subs`）の SQL。`ConnectionIO` を返す |
+| `IdpRevokeSql` | `db`（`sbirds.db`） | 止める（`revoke`）・戻す（`restore`）・値を写す（`update`）・照らし合わせる sub の一覧（`subs`）の SQL。`ConnectionIO` を返す |
 | `UserEventRoutes` | `http`（`sbirds.http`） | `POST /auth/user-events` の受け口。成功 204・本文の誤り 400・確かめの失敗 401・handler の失敗 500。`optional` は OIDC があるときだけつなぐ |
 | `UserReconciler` | `http`（`sbirds.http`） | 500 件ずつ問い合わせ、revoked は `revoked`、active は `restored` を呼ぶ。失敗した回は何もしない。`job_lock` で全ノードを通して 1 日 1 回。`optional` は OIDC があるときだけ動かす |
 | `FakeIdp` | `devidp`（`sbirds.devidp`） | テスト用の偽の IdP。発見の文書・JWKS の `HttpApp`、`oidc`、知らせの JWT（`revoked`・`updated`。`forged = true` で署名の合わない偽物）、`post` |
@@ -620,11 +620,13 @@ sruru で無効にした・アクセスを許すグループから外した・�
    def idpRevoke(sub: String, reason: String): IO[Unit] = tx(idp.revoke(sub, reason)).void
    // 戻す: IdP で止めた印だけを外す（管理者が手で付けた disabled は変えない）. 印を外した人の ID を返す
    def idpRestore(sub: String): IO[Unit] = tx(idp.restore(sub)).void
+   // 値が変わった: 名前・メールアドレス・画像を写す（無い値は今のまま. IdpAvatar.Copied を使うサービスは copied = true）
+   def updateFromIdp(sub: String, p: IdpProfile): IO[Unit] = tx(idp.update(sub, p)).void
    // 照らし合わせる sub（止めた人も含める. 既定は dev: で始まる sub を除く. 除く頭・条件を足せる）
    def oidcSubs: IO[List[String]] = tx(idp.subs(List(IdpRevokeSql.DevPrefix, "agent:"), Some(fr"not is_bot")))
    ```
 
-   - `touch` は止める・戻すときに `now()` を入れる列（`updated_at` など）、`skip` は真なら止めず照らし合わせにも入れない boolean の列（サービスの利用者など）。
+   - `touch` は止める・戻す・値を写すときに `now()` を入れる列（`updated_at` など）、`skip` は真なら止めず照らし合わせにも入れない boolean の列（サービスの利用者など）。
    - 名前は `Fragment.const` でそのまま SQL に埋めるので、コードに書いた定数だけを渡します（識別子の形でなければ作るときに失敗します）。
    - あわせて、画面のセッション・API トークン・連携のトークンを確かめる所すべてで、`idp_revoked_at` があれば `disabled` と同じく断ります。
      OIDC のログインに成功したら `idp_revoked_at` を空にします（sruru が使ってよいと判断したため）。
@@ -635,7 +637,8 @@ sruru で無効にした・アクセスを許すグループから外した・�
    final class IdpUserEvents(users: UserStore) extends sbirds.auth.UserEventHandler {
      def revoked(sub: String, reason: String): IO[Unit] = users.idpRevoke(sub, reason)   // ＋接続を切る・監査ログなど
      def restored(sub: String): IO[Unit] = users.idpRestore(sub)
-     // 名前・メールアドレスも更新するなら: override def updated(sub: String, claims: Json): IO[Unit] = …
+     // 名前・メールアドレス・画像を、ログインを待たずに合わせる
+     override def updated(sub: String, claims: Json): IO[Unit] = users.updateFromIdp(sub, IdpProfile.of(claims))
    }
    ```
 

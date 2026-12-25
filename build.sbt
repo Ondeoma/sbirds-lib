@@ -169,7 +169,7 @@ lazy val links = (project in file("modules/links"))
 // DB の共通部分（接続のプール・マイグレーション・定期的な処理・リース・SQL の部品・監査ログ）
 lazy val db = (project in file("modules/db"))
   .settings(name := "sbirds-db")
-  .dependsOn(shared.jvm, observe)
+  .dependsOn(shared.jvm, observe, auth)
   .settings(commonTest)
   .settings(
     libraryDependencies ++= Seq(
