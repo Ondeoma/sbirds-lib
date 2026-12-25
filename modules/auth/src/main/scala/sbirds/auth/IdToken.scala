@@ -42,17 +42,10 @@ object IdToken {
       _ <- Either.cond(Crypto.constantTimeEquals(non, expectedNonce), (), "nonce mismatch")
       sub <- c.get[String]("sub").leftMap(_ => "missing sub")
     } yield {
-      val email = c.get[String]("email").toOption
-      val name = c.get[String]("name").toOption.filter(_.nonEmpty)
-        .orElse(c.get[String]("preferred_username").toOption)
-        .orElse(email)
-        .getOrElse(sub)
+      val p = IdpProfile.of(claims)
       val groups = c.downField(cfg.groupsClaim).as[List[String]].getOrElse(Nil)
-      // 文字列（"true"）で返す IdP もある
-      val verified = c.get[Boolean]("email_verified").toOption
-        .orElse(c.get[String]("email_verified").toOption.map(_.equalsIgnoreCase("true")))
       val authTime = c.get[Long]("auth_time").toOption.map(java.time.Instant.ofEpochSecond)
-      Identity(sub, email, name, groups, c.get[String]("picture").toOption, verified, authTime)
+      Identity(sub, p.email, p.name.getOrElse(sub), groups, p.picture, p.emailVerified, authTime)
     }
   }
 }

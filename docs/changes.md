@@ -2,6 +2,14 @@
 
 参照を上げるサービスが気にすること。
 
+## v0.5.63（sruru で変えた名前・画像を、ログインを待たずに合わせる. 引用の枠の属性）
+
+- `sbirds.auth.IdpProfile.of(claims)`: クレームから名前・メールアドレス・画像などを読む. ログイン（`IdToken`）と同じ読み方なので、
+  サービスの `UserEventHandler.updated`（変更の知らせ）で使い、利用者の行に写す（手本は stui の `IdpUserEvents`・`UserStore.updateFromIdp`）.
+- `IdpAvatar.Copied`: 連携を有効にしたとき、`idp_avatar_url` がまだ無い人は保存したアイコンのままにする（これまでは頭文字になっていた）.
+- `RichDoc.blockquoteAttrs`: 引用の枠に、サービスごとの属性を足せる（stui が、引用した元のメッセージの ID を付ける）.
+- `IdpAvatar.Copied.setPicture`: IdP の picture を入れる set の項目. ログインの upsert と、変更の知らせの update で使う.
+
 ## v0.5.62（本文の文字の色と、リンクのボタン）
 
 - 本文の文字の色: 色は、文字のノードの `color`（色の名前。セルの背景と同じ 9 色）に保存し、`RichDoc` が `<span data-fg="…">` にする。

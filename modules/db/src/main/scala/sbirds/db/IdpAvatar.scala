@@ -56,7 +56,19 @@ object IdpAvatar {
    */
   object Copied {
 
-    /** 連携中に上げ直した・外したとき: idp_avatar_url と avatar_url を、版を付け直した IdP の URL にする（idp_avatar_url が無ければ何もしない）. */
+    /**
+     * IdP の picture を入れる set の項目（`update app_user set …`・`on conflict (sub) do update set …`）. picture は値か列（excluded.idp_avatar_url など）の SQL.
+     * 保存したアイコンがある人は、連携していないあいだと、picture が無いときは、保存したアイコンのままにする（頭文字に戻さない）.
+     */
+    def setPicture(picture: Fragment): Fragment =
+      fr"""idp_avatar_url = $picture, avatar_url = case
+             when app_user.avatar_key is not null and (${IdpAvatar.useLocal} or $picture is null) then app_user.avatar_url
+             else $picture end"""
+
+    /**
+     * 連携中に上げ直した・外したとき: idp_avatar_url と avatar_url を、版を付け直した IdP の URL にする. idp_avatar_url が無ければ何もしない
+     * （sruru が変更を知らせてくるので、サービスの `UserEventHandler.updated` が picture を入れる）.
+     */
     def bust(userId: UUID, at: Instant): ConnectionIO[Option[String]] =
       sql"select idp_avatar_url from app_user where id = $userId".query[Option[String]].option.map(_.flatten).flatMap(
         _.traverse { u =>
@@ -67,14 +79,15 @@ object IdpAvatar {
 
     /**
      * 連携の切り替え（`AvatarSync.poll` の onChange）: 自分のアイコンを保存している人の avatar_url を書き換える.
-     * ON: IdP のアイコンにする（idp_avatar_url がまだ無い人は null になり頭文字が出る. 次のログインで直る）.
+     * ON: IdP のアイコンにする（idp_avatar_url がまだ無い人は保存したアイコンのまま. 次のログインか、変更の知らせで IdP のアイコンになる）.
      * OFF: 保存したアイコン（`/api/users/{id}/avatar?v=`. 版はキーから作る）に戻す.
      * どちらも何度動かしても同じ結果になる（複数のノードで同時に動いてよい）.
      */
     def apply(on: Boolean): ConnectionIO[Int] =
       if on then
         sql"""update app_user set avatar_url = idp_avatar_url
-              where avatar_key is not null and avatar_url is distinct from idp_avatar_url""".update.run
+              where avatar_key is not null and idp_avatar_url is not null
+                and avatar_url is distinct from idp_avatar_url""".update.run
       else
         sql"""update app_user set avatar_url = '/api/users/' || id || '/avatar?v=' || left(md5(avatar_key), 8)
               where avatar_key is not null and (avatar_url is null or avatar_url not like '/api/users/%')""".update.run

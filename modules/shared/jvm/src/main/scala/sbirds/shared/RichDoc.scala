@@ -17,6 +17,9 @@ abstract class RichDoc {
   /** まとめてのメンションの宛先のうち、グループ（"g:<グループID>"）のほかに使えるもの（"r:all" など）。 */
   protected def groupRoles: Set[String] = Set.empty
 
+  /** 引用の枠に足す属性（先頭に空白を付け、値は Html.escape を通すこと）。 */
+  protected def blockquoteAttrs(n: Json): String = ""
+
   /** 入れ子の深さと要素の数の上限（再帰で処理するため、深すぎる文書は受け付けない）。 */
   protected def maxDepth: Int = 40
   protected def maxNodes: Int = 20000
@@ -116,7 +119,7 @@ abstract class RichDoc {
         }><div>""")
       children(n, b)
       b.append("</div></li>")
-    case "blockquote" => wrap("blockquote", n, b)
+    case "blockquote" => wrap("blockquote", n, b, blockquoteAttrs(n))
     case "codeBlock" =>
       val lang = attr(n, "language").as[String].toOption.filter(_.matches("^[A-Za-z0-9_+-]{1,30}$"))
       b.append("<pre><code").append(lang.fold("")(l => s""" class="language-$l"""")).append('>')
