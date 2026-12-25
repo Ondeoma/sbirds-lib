@@ -38,6 +38,14 @@ class RichDocSpec extends munit.FunSuite {
       .foreach(u => assertEquals(Doc.safeUrl(u), None, u))
   }
 
+  test("文字の色は、決めた色名だけを data-fg に出す") {
+    def html(color: String) = Doc.toHtml(para(
+      s"""{"type":"text","text":"<急ぎ>","color":"$color","marks":[{"type":"bold"}]}"""
+    ))
+    assertEquals(html("red"), """<p><span data-fg="red"><strong>&lt;急ぎ&gt;</strong></span></p>""")
+    List("tomato", "red;x", "").foreach(c => assertEquals(html(c), "<p><strong>&lt;急ぎ&gt;</strong></p>", c))
+  }
+
   test("独自の部品は、平文・Markdown では決めた文字になる") {
     val d = para("""{"type":"text","text":"見て "},{"type":"ticket","attrs":{"key":"T-1"}}""")
     assertEquals((Doc.toPlain(d), Doc.toMarkdown(d)), ("見て T-1", "見て T-1"))

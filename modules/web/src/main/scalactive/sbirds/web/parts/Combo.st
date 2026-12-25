@@ -81,7 +81,9 @@ def place(s: State): Unit = s.root.foreach { el =>
     (br.left + b.clientLeft - b.scrollLeft, br.top + b.clientTop - b.scrollTop)
   }.getOrElse((0.0, 0.0))
   val y = if (up) s"top:${r.top - 4 - dy}px;transform:translateY(-100%)" else s"top:${r.bottom + 4 - dy}px"
-  s.pos := s"$y;left:${r.left - dx}px;min-width:${r.width}px;max-height:${maxH}px"
+  // 長い候補は「…」で切る. 画面の右にははみ出さない（欄より狭くはしない）
+  val maxW = math.max(r.width, math.min(360.0, dom.document.documentElement.clientWidth - r.left - 8))
+  s.pos := s"$y;left:${r.left - dx}px;min-width:${r.width}px;max-width:${maxW}px;max-height:${maxH}px"
 }
 
 /** 開いている間に画面や枠がスクロール・リサイズしたら、一覧を付いていかせる. */
@@ -152,8 +154,8 @@ def swatch(o: Opt): String = s"background:${o.color}"
         <span v-if="oi._1.color.nonEmpty" class="dot" :style="swatch(oi._1)"></span>
         <span v-if="oi._1.icon.nonEmpty" class="ic">{{ oi._1.icon }}</span>
         <Avatar v-if="oi._1.user.isDefined" :user="oi._1.user" :size="20" />
-        <span class="grow">{{ oi._1.label }}</span>
-        <span v-if="oi._1.hint.nonEmpty" class="muted small">{{ oi._1.hint }}</span>
+        <span class="grow" :title="oi._1.label">{{ oi._1.label }}</span>
+        <span v-if="oi._1.hint.nonEmpty" class="muted small hint">{{ oi._1.hint }}</span>
       </div>
       <div v-if="filtered(s, props).mapC(_.isEmpty)" class="none muted small">該当するものがありません</div>
     </div>
@@ -172,11 +174,13 @@ def swatch(o: Opt): String = s"background:${o.color}"
 .lead:empty { padding-left: .2rem; }
 .caret { color: var(--muted); font-size: .7rem; padding: 0 .45rem; pointer-events: none; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
-.list { position: fixed; max-width: 360px; max-height: 280px; overflow-y: auto; z-index: 1500;
+.list { position: fixed; max-height: 280px; overflow-y: auto; z-index: 1500;
   background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 4px;
   box-shadow: 0 8px 10px -5px rgba(0, 0, 0, .2), 0 16px 24px 2px rgba(0, 0, 0, .14), 0 6px 30px 5px rgba(0, 0, 0, .12); }
 .opt { display: flex; align-items: center; gap: .45rem; padding: .38rem .55rem; border-radius: 6px; cursor: pointer; font-size: .88rem; white-space: nowrap; }
 .opt.active { background: var(--accent-weak); color: var(--accent); }
+.opt .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ic, .hint { flex: none; }
 .ic { width: 1.2em; text-align: center; }
 .none { padding: .45rem .6rem; }
 </style>

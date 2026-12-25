@@ -87,7 +87,7 @@ abstract class RichDoc {
     b.append("</").append(tag).append('>')
   }
 
-  /** 表のセルの背景色（色名だけを許す。実際の色は CSS で決める）。 */
+  /** 文字と、表のセルの背景に使える色（色名だけを許す。実際の色は CSS で決める）。 */
   val cellColors: Set[String] = Set("gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red")
 
   private def cellAttrs(n: Json): String = {
@@ -210,10 +210,14 @@ abstract class RichDoc {
         case _ => (o, c)
       }
     }
+    // 文字の色は、マークではなく文字の color に持つ（editor-base.js の packColors）
+    val color = n.hcursor.get[String]("color").toOption.filter(cellColors)
+    color.foreach(c => b.append(s"""<span data-fg="$c">"""))
     open.foreach(b.append)
     // リンクでもコードでもない文の中の URL は、リンクにする
     if marks.exists(m => Set("link", "code")(tpe(m))) then b.append(t) else autolink(raw, b)
     close.foreach(b.append)
+    if color.isDefined then b.append("</span>")
   }
 
   // ------------------------------------------------------------------ Markdown
