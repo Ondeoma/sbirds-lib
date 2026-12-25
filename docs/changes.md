@@ -2,6 +2,10 @@
 
 参照を上げるサービスが気にすること。
 
+## v0.5.58（連携の確認の画面の配色）
+
+- 連携の確認の画面（`OAuthProvider`）と、エディタのコードの言語名の色: 灰色の字を読みやすくし、ダークの地を暗くした（各サービスの `style.css` の配色に合わせた）。
+
 ## v0.5.57（画面への知らせ・本文・利用者・ログインなどの共通の部品）
 
 - `sbirds.db.FeedLoop`・`sbirds.http.FeedHub`・`sbirds.http.Sse`・`sbirds.web.LiveStream`: 画面への知らせ（SSE）の共通の部品（README の「画面への知らせ」）。
