@@ -31,5 +31,5 @@ def checked(v: RV[String], value: String) = v.mapC(_ == value)
 .full { width: 100%; }
 .choices { display: flex; flex-direction: column; gap: .5rem; margin: .2rem 0 .4rem; }
 .choice { display: flex; gap: .5rem; align-items: center; font-size: .95rem; cursor: pointer; }
-.dlg .actions button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.dlg .actions button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-accent, #fff); }
 </style>

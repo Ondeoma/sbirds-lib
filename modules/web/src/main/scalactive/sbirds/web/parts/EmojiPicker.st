@@ -140,7 +140,7 @@ def remove(s: State, c: CustomEmojiItem): Unit = Dialog.confirm(s"カスタム�
 .em:hover { background: var(--hover); }
 .cemoji { width: 22px; height: 22px; object-fit: contain; }
 .cwrap { position: relative; }
-.del { position: absolute; top: -2px; right: -2px; border: none; background: var(--danger); color: #fff; font-size: .6rem; border-radius: 50%;
+.del { position: absolute; top: -2px; right: -2px; border: none; background: var(--danger); color: var(--on-accent, #fff); font-size: .6rem; border-radius: 50%;
   width: 14px; height: 14px; padding: 0; justify-content: center; display: none; }
 .cwrap:hover .del { display: inline-flex; }
 .custom .row { margin-bottom: 4px; }
